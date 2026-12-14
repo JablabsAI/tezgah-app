@@ -1,0 +1,165 @@
+# Tezgah AR (iOS)
+
+iPhone'da canlı AR ile müşterinin kendi mutfak tezgahına taş giydiren white-label uygulama:
+köşelere dokunarak tezgahı çiz → taş seç → ölçü (m², kenarlar) → tahmini fiyat → WhatsApp'tan teklif;
+fotoğraf / video kaydet ve paylaş.
+
+SwiftUI + ARKit + RealityKit, minimum iOS 17. Ağ çağrısı yok, API anahtarı yok.
+
+> **Önemli:** `Resources/Brand/BrandConfig.json` içindeki `whatsapp_number` = `900000000000` bir
+> **yer tutucudur**. Gerçek numarayı (ülke kodu ile, sadece rakam, ör. `905xxxxxxxxx`) siz girin. Yer tutucu
+> numarayla "WhatsApp'tan Teklif Al" butonu WhatsApp'ı açmaz, uyarı gösterir. Varsayılan m² fiyatı (8350 TRY)
+> da yer tutucudur.
+
+## Gereksinimler
+
+- Mac + **Xcode 16 veya üstü** (iOS 17+ SDK)
+- [Homebrew](https://brew.sh)
+- iPhone, iOS 17+ (iPhone XS/XR ve sonrası). LiDAR'lı modellerde (12 Pro ve sonrası Pro modeller) ölçü daha hassastır;
+  LiDAR yoksa ölçüler "yaklaşık" olarak işaretlenir.
+- Ücretsiz Apple ID yeterli (Personal Team). Simülatörde AR çalışmaz (uygulama "Bu cihaz AR desteklemiyor" der).
+
+## Mac'te derleme (adım adım)
+
+1. XcodeGen'i kur:
+   ```sh
+   brew install xcodegen
+   ```
+2. Proje klasörüne gir ve Xcode projesini üret:
+   ```sh
+   cd tezgah-ar-ios
+   xcodegen
+   ```
+   `TezgahAR.xcodeproj` ve `Config/Info.plist` oluşur (ikisi de git'e girmez; `project.yml` değişince tekrar `xcodegen`).
+3. Projeyi aç:
+   ```sh
+   open TezgahAR.xcodeproj
+   ```
+4. Sol listede **TezgahAR** projesi → **TezgahAR** hedefi → **Signing & Capabilities**:
+   - "Automatically manage signing" açık,
+   - **Team**: Apple ID'nizle gelen **Personal Team** (yoksa Xcode > Settings > Accounts'tan Apple ID ekleyin).
+   - Bundle Identifier `com.CHANGEME.tezgahar` ise "başka biri kullanıyor" hatası alabilirsiniz:
+     `Config/Brand.xcconfig` içinde `BRAND_BUNDLE_ID`'yi kendinize özgü yapın (ör. `com.adiniz.tezgahar`), sonra `xcodegen`.
+5. iPhone'u kabloyla Mac'e bağlayın, iPhone'da "Bu bilgisayara güven" deyin.
+6. iPhone'da **Geliştirici Modu**'nu açın: Ayarlar > Gizlilik ve Güvenlik > Geliştirici Modu > Aç
+   (telefon yeniden başlar; açılışta "Aç"ı onaylayın). Menü görünmüyorsa önce iPhone Xcode'a bir kez bağlanmış olmalı.
+7. Xcode'da üstteki cihaz menüsünden iPhone'unuzu seçin → **Run** (▶︎ / ⌘R).
+8. İlk kurulumda iPhone "güvenilmeyen geliştirici" der: Ayarlar > Genel > VPN ve Aygıt Yönetimi >
+   (Apple ID'niz) > **Güven**. Sonra uygulamayı tekrar açın.
+
+Personal Team ile kurulan uygulama 7 gün çalışır; sonra Xcode'dan tekrar Run yeterlidir.
+
+İlk derlemede kontrol edilecekler için: [`docs/TODO_MAC.md`](docs/TODO_MAC.md).
+
+## Testler
+
+Çekirdek mantık (`Packages/TezgahCore`: çokgen/ear-clipping, ölçü, fiyat, JSON modelleri, WhatsApp mesajı)
+saf Swift'tir, Mac'te doğrudan test edilir:
+
+```sh
+cd Packages/TezgahCore
+swift test
+```
+
+Xcode'da: şema **TezgahAR** → hedef olarak bir iOS simülatörü seçin → **Product > Test** (⌘U)
+(`TezgahARCoreTests` hedefi aynı test dosyalarını çalıştırır).
+
+Windows'ta (Mac olmadan) yapılabilen statik kontroller:
+
+```sh
+python -I tools/static_check.py
+```
+
+## Klasör yapısı
+
+```
+project.yml                 XcodeGen tanımı (uygulama + test hedefi, Info.plist anahtarları)
+Config/Brand.xcconfig       bundle id, görünen ad, sürüm (firma başına)
+Packages/TezgahCore/        saf mantık (Swift Package) + XCTest testleri
+TezgahAR/                   uygulama: App/, AR/, Brand/, Catalog/, Capture/, Flow/, Views/, Support/Strings.swift
+Resources/Brand/            BrandConfig.json + logo.png            (klasör referansı → bundle'da "Brand/")
+Resources/Catalog/          catalog.json + Textures/*.jpg          (klasör referansı → bundle'da "Catalog/")
+Resources/Assets.xcassets   AppIcon (tek 1024 px) + AccentColor
+tools/                      demo katalog / yer tutucu görsel üretimi, statik kontrol (Python, sadece stdlib)
+docs/                       TODO_MAC.md (Mac'te doğrulanacaklar), IOS_LOG.md (geliştirme günlüğü)
+```
+
+## Yeni firma ekleme (white-label)
+
+Kodda firma adı, numara, renk ya da fiyat yoktur; hepsi aşağıdaki dosyalardadır.
+
+1. **`Resources/Brand/BrandConfig.json`**
+   ```json
+   {
+     "company_name": "Firma Adı",
+     "logo": "logo.png",
+     "primary_color": "#9C6B43",
+     "whatsapp_number": "905xxxxxxxxx",
+     "currency": "TRY",
+     "default_price_per_m2": 8350
+   }
+   ```
+   - `primary_color`: vurgu rengi (butonlar, seçili taş, işaretçiler), `#RRGGBB`.
+   - `whatsapp_number`: ülke kodu + numara, sadece rakam (`+`, boşluk olsa da temizlenir).
+   - `currency`: ISO 4217 kodu (`TRY` → "TL" yazılır, diğerleri kodla: "EUR").
+   - `default_price_per_m2`: kendi fiyatı olmayan taşlar için m² fiyatı.
+2. **Logo**: `Resources/Brand/logo.png` (kare, şeffaf arka plan önerilir; adı `logo` alanıyla aynı olmalı).
+3. **Katalog**: `Resources/Catalog/catalog.json` + dokular `Resources/Catalog/Textures/`:
+   ```json
+   {
+     "items": [
+       {
+         "id": "marka-kod",
+         "brand": "Marka",
+         "name": "Renk Adı",
+         "code": "1234",
+         "material": "kuvars",
+         "texture": "marka-kod.jpg",
+         "texture_size_cm": 60,
+         "price_per_m2": 9100
+       }
+     ]
+   }
+   ```
+   - `texture_size_cm`: doku görselinin gerçekte kaç cm'lik alanı gösterdiği (varsayılan 60). Desen çok büyük/küçük
+     görünüyorsa bunu değiştirin.
+   - `code`, `material`, `texture_size_cm`, `price_per_m2` isteğe bağlıdır.
+   - Doku: kare, dikişsiz (tekrarlanabilir) JPEG, en az ~1000 px önerilir; logo/yazı olmamalı.
+4. **`Config/Brand.xcconfig`**: `BRAND_BUNDLE_ID` (firmaya özgü, ör. `com.firma.tezgahar`) ve
+   `PRODUCT_DISPLAY_NAME` (ana ekranda görünen ad).
+5. **Uygulama ikonu**: `Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png` (1024×1024, şeffaflık yok).
+   İsterseniz `AccentColor.colorset` rengini de `primary_color` ile aynı yapın.
+6. `xcodegen` → Xcode'da Run.
+
+Demo verisini yeniden üretmek için (Flutter projesindeki demo kataloğundan):
+
+```sh
+python -I tools/make_demo_catalog.py [--source <tezgah-app>/scripts/catalog]
+python -I tools/make_brand_placeholders.py     # logo, AppIcon ve AccentColor yer tutucuları (BrandConfig'ten)
+```
+
+> Demo dokuları ilgili markalara aittir. Repo herkese açık yapılacaksa `Resources/Catalog/Textures/` içeriği
+> çıkarılmalı / değiştirilmelidir.
+
+## Kullanım akışı
+
+1. Açılışta AR rehberi: telefonu tezgahın üstünde yavaşça gezdirin.
+2. Tezgahın köşelerine sırayla dokunun (L / U şekiller dahil, sınırsız nokta). "Geri al", "Sıfırla", "Bitti" (≥3 nokta).
+3. "Bitti": taş yüzeye oturur (+2 mm), ön kenarlarda 2 cm'lik kenar bandı.
+4. Alttaki şeritten taş seçin; malzeme anında değişir.
+5. Alan, kenarlar ve tahmini fiyat kartta; kenar uzunlukları kenarların üstünde.
+6. "WhatsApp'tan Teklif Al", "Fotoğraf" (Fotoğraflar'a kaydet + paylaş), "Video" (ekran kaydı, mikrofon kapalı;
+   kayıtta sadece küçük durdur butonu görünür).
+
+## Bilinen sınırlar
+
+- Simülatörde AR yok; test için gerçek iPhone gerekir.
+- Occlusion yok: tezgah üstündeki eşyaların üstüne de taş çizilir (bilinçli tercih).
+- LiDAR'sız cihazlarda ölçüler yaklaşıktır (uygulamada ve WhatsApp mesajında "yaklaşık" yazar);
+  kesin ölçü için keşif gerekir.
+- Tezgah yatay ve tek düzlem kabul edilir (ilk köşenin yüksekliği). Eğimli/çok seviyeli yüzeyler desteklenmez.
+- Kenar bandı sadece "Bitti" anında kameraya bakan kenarlara eklenir; arka/duvar kenarlarında bant yoktur.
+- Video kaydı ReplayKit ile ekranın tamamını kaydeder (durdur butonu dahil). İlk kullanımda iOS izin sorar.
+- Uygulama arka plana alınırsa kayıt durdurulup kaydedilmeye çalışılır.
+- Dokular tek parça tekrar eder (repeat); çok küçük kaynak görsellerde (≈500 px) tekrar deseni belirgin olabilir.
+- Windows'ta yazıldı; ilk Mac derlemesinde doğrulanacak noktalar `docs/TODO_MAC.md`'de.

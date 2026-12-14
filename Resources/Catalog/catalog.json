@@ -1,0 +1,92 @@
+{
+  "items": [
+    {
+      "id": "calisco-3333",
+      "brand": "Calisco",
+      "name": "Urban Grey",
+      "code": "3333",
+      "material": "kuvars",
+      "texture": "calisco-3333.jpg",
+      "texture_size_cm": 60
+    },
+    {
+      "id": "calisco-6666",
+      "brand": "Calisco",
+      "name": "Viora",
+      "code": "6666",
+      "material": "kuvars",
+      "texture": "calisco-6666.jpg",
+      "texture_size_cm": 60
+    },
+    {
+      "id": "silestone-gris-expo",
+      "brand": "Silestone",
+      "name": "Gris Expo",
+      "material": "kuvars",
+      "texture": "silestone-gris-expo.jpg",
+      "texture_size_cm": 60
+    },
+    {
+      "id": "silestone-white-zeus",
+      "brand": "Silestone",
+      "name": "White Zeus",
+      "material": "kuvars",
+      "texture": "silestone-white-zeus.jpg",
+      "texture_size_cm": 60
+    },
+    {
+      "id": "coante-5507",
+      "brand": "Coante",
+      "name": "Alba Via",
+      "code": "5507",
+      "material": "kuvars",
+      "texture": "coante-5507.jpg",
+      "texture_size_cm": 60
+    },
+    {
+      "id": "coante-9003",
+      "brand": "Coante",
+      "name": "Majestic Brown Ultra",
+      "code": "9003",
+      "material": "kuvars",
+      "texture": "coante-9003.jpg",
+      "texture_size_cm": 60
+    },
+    {
+      "id": "belenco-9119",
+      "brand": "Belenco",
+      "name": "Calacatta Veneto",
+      "code": "9119",
+      "material": "kuvars",
+      "texture": "belenco-9119.jpg",
+      "texture_size_cm": 60
+    },
+    {
+      "id": "belenco-9219",
+      "brand": "Belenco",
+      "name": "Marquina Tierra",
+      "code": "9219",
+      "material": "kuvars",
+      "texture": "belenco-9219.jpg",
+      "texture_size_cm": 60
+    },
+    {
+      "id": "cimstone-333",
+      "brand": "Çimstone",
+      "name": "ALPIN",
+      "code": "333",
+      "material": "kuvars",
+      "texture": "cimstone-333.jpg",
+      "texture_size_cm": 60
+    },
+    {
+      "id": "cimstone-295",
+      "brand": "Çimstone",
+      "name": "MILOS",
+      "code": "295",
+      "material": "kuvars",
+      "texture": "cimstone-295.jpg",
+      "texture_size_cm": 60
+    }
+  ]
+}
