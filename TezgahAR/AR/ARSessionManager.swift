@@ -1,11 +1,20 @@
 import ARKit
 import Combine
+import QuartzCore
 import RealityKit
 import simd
+import TezgahCore
 import UIKit
 
-/// Owns the ARView: session configuration (LiDAR / plane detection), coaching overlay, raycasts,
-/// drawing markers, the anchored countertop entity, projection and snapshots.
+/// Result of a tap raycast on a horizontal surface.
+struct SurfaceHit {
+    let position: SIMD3<Float>
+    /// Class of the ARPlaneAnchor that was hit; nil for estimated planes or without classification support.
+    let planeClass: SurfaceClass?
+}
+
+/// Owns the ARView: session configuration (LiDAR / plane detection / occlusion), coaching overlay,
+/// raycasts + surface filter, drawing markers, the anchored countertop entity, projection and snapshots.
 @MainActor
 final class ARSessionManager: ObservableObject {
     /// AR world tracking available (false on old devices and in the simulator).
@@ -15,9 +24,15 @@ final class ARSessionManager: ObservableObject {
     @Published private(set) var isCoachingActive = false
     /// Camera tracking is `.normal`.
     @Published private(set) var isTrackingNormal = false
+    /// A horizontal plane is classified as table (countertop found).
+    @Published private(set) var isTableDetected = false
 
     /// Device has LiDAR (scene reconstruction); measurements are then more precise.
     let hasLiDAR: Bool
+    /// LiDAR scene mesh hides the stone behind real objects (v2-a).
+    let isSceneOcclusionActive: Bool
+    /// LiDAR mesh faces carry a class (table / floor ...) used by the surface filter.
+    let isMeshClassificationActive: Bool
     let arView: ARView
 
     /// Called on every rendered frame (main thread).
@@ -32,9 +47,14 @@ final class ARSessionManager: ObservableObject {
     // reports an ambiguity, change the type to `Combine.Cancellable?`.
     private var updateSubscription: Cancellable?
     private var isRunning = false
+    private var lastTableCheck: CFTimeInterval = 0
 
     init() {
-        hasLiDAR = ARWorldTrackingConfiguration.supportsSceneReconstruction(.mesh)
+        let lidar = ARWorldTrackingConfiguration.supportsSceneReconstruction(.mesh)
+        hasLiDAR = lidar
+        isSceneOcclusionActive = lidar && AppConfig.occlusionEnabled
+        isMeshClassificationActive = AppConfig.surfaceFilterEnabled
+            && ARWorldTrackingConfiguration.supportsSceneReconstruction(.meshWithClassification)
         arView = ARView(frame: .zero, cameraMode: .ar, automaticallyConfigureSession: false)
         coachingOverlay = ARCoachingOverlayView()
         drawingAnchor = AnchorEntity(world: SIMD3<Float>(0, 0, 0))
@@ -42,8 +62,16 @@ final class ARSessionManager: ObservableObject {
     }
 
     private func configureView() {
-        // No occlusion / physics from scene understanding: the stone may cover objects on the counter.
+        // v2-a: with LiDAR the reconstructed scene mesh occludes virtual content, so objects on the
+        // counter stay in front of the stone. No physics / collision from the scene mesh.
+        // Without LiDAR there is no scene mesh: scene occlusion stays (silently) off.
+        // Snapshot + ReplayKit capture the rendered (occluded) frame, so photo / video match the screen.
+        // TODO(mac): on a LiDAR device, objects on the counter appear in front of the stone, and the
+        // photo / video contain the same occlusion.
         arView.environment.sceneUnderstanding.options = []
+        if isSceneOcclusionActive {
+            arView.environment.sceneUnderstanding.options.insert(.occlusion)
+        }
         arView.scene.addAnchor(drawingAnchor)
 
         coachingOverlay.session = arView.session
@@ -71,11 +99,24 @@ final class ARSessionManager: ObservableObject {
         configuration.planeDetection = [.horizontal]
         configuration.environmentTexturing = .automatic
         if hasLiDAR {
-            configuration.sceneReconstruction = .mesh
+            // Classified mesh feeds the surface filter (table / floor near the tap); occlusion works with both.
+            configuration.sceneReconstruction = isMeshClassificationActive ? .meshWithClassification : .mesh
         }
+        var semantics: ARConfiguration.FrameSemantics = []
         if ARWorldTrackingConfiguration.supportsFrameSemantics(.sceneDepth) {
-            configuration.frameSemantics.insert(.sceneDepth)
+            semantics.insert(.sceneDepth)
         }
+        // People occlusion (hands in front of the stone): A12+ devices, LiDAR not required.
+        // Only added when the combination with scene depth is supported.
+        // TODO(mac): check hands occlude the stone, and the session does not fail with
+        // "unsupported configuration" on LiDAR devices (sceneDepth + personSegmentationWithDepth).
+        if AppConfig.occlusionEnabled {
+            let withPeople = semantics.union(.personSegmentationWithDepth)
+            if ARWorldTrackingConfiguration.supportsFrameSemantics(withPeople) {
+                semantics = withPeople
+            }
+        }
+        configuration.frameSemantics = semantics
         arView.session.run(configuration)
         isRunning = true
     }
@@ -96,22 +137,75 @@ final class ARSessionManager: ObservableObject {
         }
         if normal != isTrackingNormal { isTrackingNormal = normal }
 
+        refreshTableDetection()
         onFrameUpdate?()
+    }
+
+    private func refreshTableDetection() {
+        guard AppConfig.surfaceFilterEnabled, ARPlaneAnchor.isClassificationSupported else { return }
+        let now = CACurrentMediaTime()
+        guard now - lastTableCheck >= AppConfig.tableCheckInterval else { return }
+        lastTableCheck = now
+        guard let frame = arView.session.currentFrame else { return }
+        let found = SurfaceClassifier.hasTablePlane(in: frame)
+        if found != isTableDetected { isTableDetected = found }
     }
 
     // MARK: Raycast
 
-    /// World position on a horizontal surface under a screen point: existing plane geometry first,
-    /// then an estimated plane (LiDAR depth makes the estimate precise).
-    func raycastHorizontal(at point: CGPoint) -> SIMD3<Float>? {
+    /// Surface under a screen point: existing plane geometry first (with its plane class), then an
+    /// estimated plane (LiDAR depth makes the estimate precise).
+    func raycastHorizontal(at point: CGPoint) -> SurfaceHit? {
         let targets: [ARRaycastQuery.Target] = [.existingPlaneGeometry, .estimatedPlane]
         for target in targets {
             if let result = arView.raycast(from: point, allowing: target, alignment: .horizontal).first {
                 let column = result.worldTransform.columns.3
-                return SIMD3<Float>(column.x, column.y, column.z)
+                var planeClass: SurfaceClass?
+                if let plane = result.anchor as? ARPlaneAnchor {
+                    planeClass = SurfaceClassifier.surfaceClass(of: plane)
+                }
+                return SurfaceHit(position: SIMD3<Float>(column.x, column.y, column.z), planeClass: planeClass)
             }
         }
         return nil
+    }
+
+    /// v2-b: may this hit be a countertop corner? Plane class, LiDAR mesh class around the point and,
+    /// as a fallback, the height above the floor (TezgahCore `SurfaceFilter`).
+    func evaluateSurface(_ hit: SurfaceHit) -> SurfaceDecision {
+        guard AppConfig.surfaceFilterEnabled else { return .accepted(.unverified) }
+        let settings = AppConfig.surfaceFilterSettings
+        guard let frame = arView.session.currentFrame else {
+            return SurfaceFilter.decide(
+                pointY: hit.position.y, planeClass: hit.planeClass, meshClass: nil, floorY: nil, settings: settings
+            )
+        }
+        var meshClass: SurfaceClass?
+        if isMeshClassificationActive {
+            meshClass = SurfaceClassifier.meshClass(
+                near: hit.position,
+                in: frame,
+                radius: AppConfig.meshClassRadius,
+                minShare: AppConfig.meshClassMinShare
+            )
+        }
+        let floorY = SurfaceFilter.floorY(
+            planes: SurfaceClassifier.horizontalPlanes(in: frame),
+            cameraY: frame.camera.transform.columns.3.y,
+            settings: settings
+        )
+        return SurfaceFilter.decide(
+            pointY: hit.position.y,
+            planeClass: hit.planeClass,
+            meshClass: meshClass,
+            floorY: floorY,
+            settings: settings
+        )
+    }
+
+    /// Stone top face lift above the drawn plane: higher with scene occlusion (see AppConfig).
+    var surfaceOffset: Float {
+        isSceneOcclusionActive ? AppConfig.occlusionSurfaceOffset : AppConfig.surfaceOffset
     }
 
     // MARK: Camera / projection
@@ -137,18 +231,21 @@ final class ARSessionManager: ObservableObject {
         guard !points.isEmpty else { return }
         let material = UnlitMaterial(color: color)
         let sphere = MeshResource.generateSphere(radius: AppConfig.markerRadius)
-        for p in points {
+        // With scene occlusion the (noisy) counter mesh would hide the thin lines: lift them like the stone.
+        let lift = SIMD3<Float>(0, isSceneOcclusionActive ? AppConfig.occlusionSurfaceOffset : 0, 0)
+        let lifted = points.map { $0 + lift }
+        for p in lifted {
             let marker = ModelEntity(mesh: sphere, materials: [material])
             marker.position = p
             drawingAnchor.addChild(marker)
         }
-        guard points.count >= 2 else { return }
-        for i in 0..<(points.count - 1) {
-            if let line = makeLine(from: points[i], to: points[i + 1], material: material) {
+        guard lifted.count >= 2 else { return }
+        for i in 0..<(lifted.count - 1) {
+            if let line = makeLine(from: lifted[i], to: lifted[i + 1], material: material) {
                 drawingAnchor.addChild(line)
             }
         }
-        if closed, points.count >= 3, let first = points.first, let last = points.last,
+        if closed, lifted.count >= 3, let first = lifted.first, let last = lifted.last,
            let line = makeLine(from: last, to: first, material: material) {
             drawingAnchor.addChild(line)
         }

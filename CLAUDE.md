@@ -21,7 +21,8 @@ Tüm TODO(mac)'ler `docs/TODO_MAC.md`'de listelenir.
   Mikrofon YOK. `UIRequiredDeviceCapabilities`'e `arkit` EKLENMEZ (desteklemeyen cihazda Türkçe mesaj gösterilecek).
 - Saf mantık: `Packages/TezgahCore` (Swift Package; sadece stdlib + Foundation; XCTest). Uygulama local package olarak
   bağlanır. İçerik: PolygonBuilder (izdüşüm, winding, ear-clipping, kendini kesme kontrolü, UV), ölçü (alan, kenarlar),
-  fiyat, BrandConfig/Catalog modelleri ve JSON çözümleme, WhatsApp mesaj/URL üretimi, para biçimi.
+  fiyat, BrandConfig/Catalog modelleri ve JSON çözümleme, WhatsApp mesaj/URL üretimi, para biçimi,
+  yüzey filtresi (SurfaceFilter: sınıf + zeminden yükseklik).
 - Uygulama dosyaları (mantıklı ayrım): `ARSessionManager`, `CounterMeshFactory` (MeshDescriptor; üst yüz + ön kenar bandı),
   `CatalogStore`, `BrandConfig` (yükleme + tema), `RecordingManager` (ReplayKit), `PhotoSaver`, `Views/`.
 - `.gitignore` Xcode standardı (DerivedData, xcuserdata, `*.xcodeproj`, `.build/`, `.swiftpm/`). `.gitattributes`: LF.
@@ -31,7 +32,16 @@ Tüm TODO(mac)'ler `docs/TODO_MAC.md`'de listelenir.
 - LiDAR (`supportsSceneReconstruction(.mesh)`): `sceneReconstruction = .mesh`, `frameSemantics.insert(.sceneDepth)`
   (destekleniyorsa); raycast'ler daha hassas. LiDAR yoksa yatay plane detection. İkisi aynı arayüz; UI `hasLiDAR` bilir.
 - `planeDetection = [.horizontal]`, `environmentTexturing = .automatic` (yansıma/ışık ortama uyar).
-- Occlusion YOK (sceneUnderstanding occlusion açılmaz) — üstteki eşyaları taşın örtmesi kabul.
+- Occlusion (v2-a, `AppConfig.occlusionEnabled`, vars. açık): LiDAR'da `sceneUnderstanding.options` `.occlusion`
+  (tezgahtaki eşyalar taşın önünde); taş LiDAR'da yüzeyin **+8 mm** üstünde (`occlusionSurfaceOffset`; gürültülü sahne
+  mesh'i taşı delmesin), çizim işaretleri de aynı kadar yukarıda. People occlusion (`.personSegmentationWithDepth`,
+  sceneDepth ile birlikte destekleniyorsa; LiDAR şart değil). LiDAR'sız cihazda sahne occlusion'ı sessizce kapalı.
+- Yüzey filtresi (v2-b, `AppConfig.surfaceFilterEnabled`): saf mantık TezgahCore `SurfaceFilter` (testli). Sıra:
+  plane sınıfı (floor/ceiling/seat/wall/window/door → ret, table → kabul) → LiDAR mesh sınıfı (`.meshWithClassification`,
+  dokunulan noktanın 5 cm çevresindeki yüzlerin çoğunluğu; floor → ret, table → kabul) → sınıfı belirsiz plane kabul
+  (`heightCheckUnclassifiedPlanes` false) → zeminden 0.80–1.00 m yükseklik filtresi (zemin: `.floor` sınıflı en alçak
+  plane, yoksa ≥0.3 m² ve kameranın ≥1.1 m altındaki en alçak plane; zemin bilinmiyorsa kabul). Ret → 2 sn Türkçe
+  ipucu. `.table` plane varsa ilk ipucu "Tezgah bulundu, köşelerine dokun".
 
 ## Akış
 1. Açılış: ARCoachingOverlayView (goal `.horizontalPlane`) + ipucu "Telefonu tezgahın üstünde yavaşça gezdir".
@@ -71,7 +81,7 @@ Türkçe, sade, premium: kamera tam ekran, kontroller yarı saydam (material blu
 - Ağ çağrısı yok, API anahtarı yok. İndirme yok. Yayın/push yok (GitHub'a kullanıcı yükler).
 - Her adım `docs/IOS_LOG.md`'ye 2-4 satır. Kod/yorum İngilizce, UI Türkçe, rapor Türkçe.
 
-## Sonraki turlar (kullanıcı onayı 2026-12-14; v1 bitene kadar YAPMA)
+## Sonraki turlar (kullanıcı onayı 2026-12-14; v1 bitene kadar YAPMA) — v2-a ve v2-b yapıldı (2026-12-14), sırada v3
 v1 (yukarıdaki akış) bitip commit'lendikten sonra, sırayla:
 - **v2-a Occlusion:** Yukarıdaki "Occlusion YOK" kuralı v2'de kalkar. LiDAR'lı cihazda `arView.environment.sceneUnderstanding.options`
   içine `.occlusion` (sahne mesh'i eşyaları taşın önüne alır); destekleniyorsa people occlusion

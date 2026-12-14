@@ -154,7 +154,10 @@ python -I tools/make_brand_placeholders.py     # logo, AppIcon ve AccentColor ye
 ## Bilinen sınırlar
 
 - Simülatörde AR yok; test için gerçek iPhone gerekir.
-- Occlusion yok: tezgah üstündeki eşyaların üstüne de taş çizilir (bilinçli tercih).
+- Occlusion sadece LiDAR'lı cihazlarda: tezgah üstündeki eşyalar taşın önünde görünür (taş yüzeyden ~8 mm yukarıda).
+  LiDAR'sız cihazda eşyaların üstüne de taş çizilir; eller/insanlar destekleyen cihazlarda (A12+) yine öndedir.
+- Yüzey filtresi: zemin/koltuk/tavan gibi sınıflanan yüzeylere ya da zeminden 0,80–1,00 m dışındaki yüksekliklere
+  dokununca köşe konmaz, kısa ipucu çıkar (`AppConfig.surfaceFilterEnabled` ile kapatılabilir).
 - LiDAR'sız cihazlarda ölçüler yaklaşıktır (uygulamada ve WhatsApp mesajında "yaklaşık" yazar);
   kesin ölçü için keşif gerekir.
 - Tezgah yatay ve tek düzlem kabul edilir (ilk köşenin yüksekliği). Eğimli/çok seviyeli yüzeyler desteklenmez.

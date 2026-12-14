@@ -10,6 +10,30 @@ enum Strings {
         static let tapMoreOrFinish = "Tüm köşeleri işaretleyince “Bitti”ye bas"
         static let pickStone = "Alttan taş seç, ölçü ve fiyat hazır"
         static let surfaceNotFound = "Yüzey bulunamadı. Telefonu biraz gezdirip tekrar dokun."
+        /// Coaching done and ARKit classified a plane as table.
+        static let counterFound = "Tezgah bulundu, köşelerine dokun"
+
+        /// Tap rejected by the surface filter (shown briefly).
+        static func wrongSurface(_ rejection: SurfaceRejection) -> String {
+            switch rejection {
+            case .classified(let surface):
+                switch surface {
+                case .floor: return "Bu zemin gibi görünüyor, tezgahın üstüne dokun"
+                case .ceiling: return "Bu tavan gibi görünüyor, tezgahın üstüne dokun"
+                case .seat: return "Bu oturma yeri gibi görünüyor, tezgahın üstüne dokun"
+                case .wall: return "Bu duvar gibi görünüyor, tezgahın üstüne dokun"
+                case .window: return "Bu pencere gibi görünüyor, tezgahın üstüne dokun"
+                case .door: return "Bu kapı gibi görünüyor, tezgahın üstüne dokun"
+                case .table, .unknown: return "Burası tezgah gibi görünmüyor, tezgahın üstüne dokun"
+                }
+            case .height(let meters) where meters < 0.3:
+                // Barely above (or below) the floor: it is the floor.
+                return wrongSurface(.classified(.floor))
+            case .height(let meters):
+                return "Bu yüzey zeminden " + TurkishFormat.meters(Double(meters))
+                    + " yüksekte, tezgah gibi görünmüyor. Tezgahın üstüne dokun."
+            }
+        }
     }
 
     enum Button {

@@ -106,7 +106,9 @@ struct ARScreen: View {
         switch viewModel.phase {
         case .drawing:
             switch viewModel.pointCount {
-            case 0: return Strings.Hint.tapFirstCorner
+            case 0:
+                // v2-b: ARKit classified a plane as table -> tell the user the countertop is found.
+                return session.isTableDetected ? Strings.Hint.counterFound : Strings.Hint.tapFirstCorner
             case 1, 2: return Strings.Hint.tapNextCorner
             default: return Strings.Hint.tapMoreOrFinish
             }

@@ -30,8 +30,13 @@ final class CounterViewModel: ObservableObject {
     @Published private(set) var selectedItem: CatalogItem?
     @Published private(set) var measurement: CounterMeasurement?
     @Published private(set) var estimate: PriceEstimate?
-    /// Transient message (toast).
-    @Published var toast: String?
+    /// Transient message (toast). Shown for `AppConfig.toastDuration` unless set via `showBriefToast`.
+    @Published var toast: String? {
+        didSet {
+            toastSeconds = pendingToastSeconds ?? AppConfig.toastDuration
+            pendingToastSeconds = nil
+        }
+    }
     /// Presented with the share sheet.
     @Published var shareItem: ShareItem?
     @Published private(set) var isBusy = false
@@ -50,6 +55,8 @@ final class CounterViewModel: ObservableObject {
     private var viewer: Point2?
     private var outline: [Point2] = []
     private var lastLabelUpdate: CFTimeInterval = 0
+    private var toastSeconds: Double = AppConfig.toastDuration
+    private var pendingToastSeconds: Double?
 
     init(session: ARSessionManager, catalog: CatalogStore, recorder: RecordingManager, theme: BrandTheme) {
         self.session = session
@@ -71,11 +78,19 @@ final class CounterViewModel: ObservableObject {
 
     func handleTap(at point: CGPoint) {
         guard phase == .drawing, !session.isCoachingActive, !recorder.isRecording else { return }
-        guard let world = session.raycastHorizontal(at: point) else {
+        guard let hit = session.raycastHorizontal(at: point) else {
             toast = Strings.Hint.surfaceNotFound
             return
         }
-        worldPoints.append(world)
+        // v2-b: floor / seat / wrong height -> short hint, no corner.
+        // TODO(mac): on device: tap on the floor -> "zemin" hint (2 s), on the countertop -> corner;
+        // a dining table / coffee table on a device without classification -> height hint once the floor is seen.
+        if case .rejected(let rejection) = session.evaluateSurface(hit) {
+            showBriefToast(Strings.Hint.wrongSurface(rejection))
+            UINotificationFeedbackGenerator().notificationOccurred(.warning)
+            return
+        }
+        worldPoints.append(hit.position)
         pointCount = worldPoints.count
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         redrawMarkers()
@@ -195,7 +210,7 @@ final class CounterViewModel: ObservableObject {
     private func geometryOptions(for item: CatalogItem?) -> CounterGeometryOptions {
         CounterGeometryOptions(
             textureSizeMeters: item?.textureSizeMeters ?? Float(CatalogItem.defaultTextureSizeCm / 100),
-            topOffset: AppConfig.surfaceOffset,
+            topOffset: session.surfaceOffset,
             bandHeight: AppConfig.frontBandHeight,
             frontEdgeMinCos: AppConfig.frontEdgeMinCos
         )
@@ -228,10 +243,16 @@ final class CounterViewModel: ObservableObject {
         return message.whatsappURL(phone: theme.config.whatsappNumber)
     }
 
+    /// Short-lived toast (wrong surface hint).
+    private func showBriefToast(_ text: String) {
+        pendingToastSeconds = AppConfig.surfaceHintDuration
+        toast = text
+    }
+
     /// Clears the current toast after a few seconds (restarted by `.task(id:)` when it changes).
     func dismissToastAfterDelay() async {
         guard let current = toast else { return }
-        try? await Task.sleep(for: .seconds(AppConfig.toastDuration))
+        try? await Task.sleep(for: .seconds(toastSeconds))
         if !Task.isCancelled, toast == current { toast = nil }
     }
 
@@ -262,7 +283,7 @@ final class CounterViewModel: ObservableObject {
         case .placed:
             guard let origin, let measurement else { return [] }
             let mids = CounterMeasurement.edgeMidpoints(outline)
-            let y = origin.y + AppConfig.surfaceOffset + AppConfig.labelLift
+            let y = origin.y + session.surfaceOffset + AppConfig.labelLift
             for (i, mid) in mids.enumerated() where i < measurement.edgeLengths.count {
                 let world = SIMD3<Float>(origin.x + mid.x, y, origin.z + mid.y)
                 if let p = session.screenPoint(for: world) {

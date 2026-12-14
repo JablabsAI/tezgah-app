@@ -30,3 +30,23 @@
 - **TODO(mac): 12** (10 Swift + 2 project.yml) → `docs/TODO_MAC.md`.
 - **Risk:** RealityKit üçgen yönü (taş görünmezse tek satır), sampler/roughness init imzaları, Swift 6 Sendable uyarıları
   (Swift 5 modunda hata değil), ReplayKit dosya uzantısı. Xcode 16+ varsayıldı.
+
+## 2026-12-14 — v2-a occlusion + v2-b otomatik tezgah yüzeyi (ios-ajani, Windows; derlenmedi)
+
+- **v2-a:** LiDAR + `AppConfig.occlusionEnabled` → `sceneUnderstanding.options.insert(.occlusion)`; people occlusion
+  (`.personSegmentationWithDepth`, sceneDepth ile birleşimi `supportsFrameSemantics` ile kontrol, LiDAR şart değil).
+  Z-fighting: LiDAR'da taş `occlusionSurfaceOffset` = 8 mm (gürültülü sahne mesh'i taşı delmesin; 2 cm bant boşluğu
+  gizler), çizim işaretleri/çizgileri de aynı kadar yukarıda; etiket yüksekliği `session.surfaceOffset`. Fotoğraf/video
+  ek iş yok (render edilen kare). LiDAR'sız: sahne occlusion'ı sessizce kapalı.
+- **v2-b:** TezgahCore `SurfaceFilter` (SurfaceClass, floorY, isHeightAllowed, dominantClass, decide; Android
+  `HeightFilter.kt` + sınıf mantığı) + `SurfaceFilterTests` (14 test, değerler elle). Uygulama: `AR/SurfaceClassification.swift`
+  (ARPlaneAnchor/ARMeshClassification → SurfaceClass, plane listesi + alan, `.table` plane var mı, LiDAR mesh oylaması
+  5 cm / %60), `ARSessionManager.raycastHorizontal` → `SurfaceHit` (plane sınıfıyla), `evaluateSurface`, LiDAR'da
+  `.meshWithClassification`. Ret → 2 sn Türkçe ipucu (toast süresi `showBriefToast`) + uyarı titreşimi; `.table` plane
+  varsa "Tezgah bulundu, köşelerine dokun". CLAUDE.md Cihaz desteği + README Bilinen sınırlar güncellendi.
+- **Kontrol:** `python -I tools/static_check.py` geçti; değişen Swift dosyaları derleyici gözüyle tekrar okundu
+  (parametre gölgeleme, `Optional.none` belirsizliği için case adı `unknown`, `??`/`.none` tuzağı yok).
+- **TODO(mac): 16** (+6 yeni: plane Classification şekli, sahne occlusion + foto/video, people occlusion birleşimi,
+  8 mm ayarı, mesh oylaması, yüzey filtresi cihaz testi) → `docs/TODO_MAC.md`.
+- **Risk:** ARKit tezgahı `.table` yerine `.seat` sınıflarsa köşe konamaz (hızlı çıkış: `surfaceFilterEnabled = false`);
+  sınıfı henüz belirlenmemiş zemin plane'i kabul edilir (karar gereği; `heightCheckUnclassifiedPlanes` ile sıkılaştırılabilir).
