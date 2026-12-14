@@ -40,6 +40,26 @@ targets:
       - path: Resources/Catalog
         type: folder
         buildPhase: resources
+      # v3 one-tap selection: SAM 2.1 Tiny Core ML packages, downloaded by tools/fetch_models.sh (git-ignored).
+      # optional: xcodegen does not fail when they are missing; the app then hides the one-tap button.
+      # They must be in "Compile Sources" (Xcode compiles .mlpackage -> .mlmodelc in the bundle);
+      # copied as plain resources they would NOT be compiled and the app would not find them.
+      # The code does not use Xcode's generated model classes (MLModel(contentsOf:) + feature names).
+      # TODO(mac): after fetch + `xcodegen`, the three .mlpackage files are under TezgahAR target >
+      # Build Phases > Compile Sources (not Copy Bundle Resources), and the built .app contains
+      # SAM2_1Tiny*.mlmodelc. If xcodegen lists them as resources, change `buildPhase` or add them by hand.
+      - path: Resources/ML/SAM2_1TinyImageEncoderFLOAT16.mlpackage
+        type: file
+        buildPhase: sources
+        optional: true
+      - path: Resources/ML/SAM2_1TinyPromptEncoderFLOAT16.mlpackage
+        type: file
+        buildPhase: sources
+        optional: true
+      - path: Resources/ML/SAM2_1TinyMaskDecoderFLOAT16.mlpackage
+        type: file
+        buildPhase: sources
+        optional: true
     dependencies:
       - package: TezgahCore
         product: TezgahCore

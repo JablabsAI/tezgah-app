@@ -22,6 +22,15 @@ struct ARScreen: View {
             }
             .ignoresSafeArea()
 
+            // v3: detected countertop mask, shown for a moment (view-sized image, same frame as the ARView).
+            if let overlay = viewModel.samOverlay {
+                Image(uiImage: overlay)
+                    .resizable()
+                    .ignoresSafeArea()
+                    .allowsHitTesting(false)
+                    .transition(.opacity)
+            }
+
             if recorder.isRecording {
                 RecordingOverlayView(startedAt: recorder.startedAt) {
                     Task { await viewModel.stopRecording() }
@@ -82,7 +91,10 @@ struct ARScreen: View {
                     phase: viewModel.phase,
                     canUndo: viewModel.canUndo,
                     canFinish: viewModel.canFinish,
-                    isBusy: viewModel.isBusy,
+                    isBusy: viewModel.isBusy || viewModel.isSamBusy,
+                    samMode: samMode,
+                    onSam: { viewModel.startSam() },
+                    onSamCancel: { viewModel.cancelSam() },
                     onUndo: { viewModel.undo() },
                     onReset: { viewModel.reset() },
                     onFinish: { viewModel.finish() },
@@ -94,12 +106,28 @@ struct ARScreen: View {
         }
         .padding(.horizontal, 12)
         .padding(.bottom, 8)
+        .animation(.easeInOut(duration: 0.2), value: viewModel.samState)
         .task(id: viewModel.toast) {
             await viewModel.dismissToastAfterDelay()
         }
     }
 
+    /// v3 button: hidden without models, disabled until a horizontal surface is known.
+    private var samMode: ControlPanelView.SamMode {
+        guard viewModel.isSamUsable, viewModel.phase == .drawing else { return .hidden }
+        switch viewModel.samState {
+        case .idle: return .available(enabled: viewModel.canStartSam)
+        case .awaitingTap: return .awaitingTap
+        case .detecting, .showingMask: return .detecting
+        }
+    }
+
     private var hintText: String {
+        switch viewModel.samState {
+        case .awaitingTap: return Strings.Sam.tapOnce
+        case .detecting, .showingMask: return Strings.Sam.detecting
+        case .idle: break
+        }
         if !session.isTrackingNormal && viewModel.phase == .drawing {
             return Strings.Hint.moveSlowly
         }

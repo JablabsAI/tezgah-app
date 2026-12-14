@@ -65,8 +65,31 @@ with open(os.path.join(REPO, "project.yml"), encoding="utf-8") as f:
 paths = re.findall(r"^\s*-?\s*path:\s*(\S+)\s*$", yml, re.M)
 paths += re.findall(r"^\s*(?:Debug|Release):\s*(Config/\S+)\s*$", yml, re.M)
 generated = {"Config/Info.plist"}  # written by xcodegen
+
+
+def optional_paths(text):
+    """Source entries marked `optional: true` (e.g. the git-ignored SAM models)."""
+    out = set()
+    lines = text.splitlines()
+    for i, line in enumerate(lines):
+        m = re.match(r"^\s*-\s*path:\s*(\S+)\s*$", line)
+        if not m:
+            continue
+        for nxt in lines[i + 1:i + 6]:
+            if re.match(r"^\s*-\s", nxt) or not nxt.strip():
+                break
+            if re.match(r"^\s*optional:\s*true\s*$", nxt):
+                out.add(m.group(1))
+    return out
+
+
+optional = optional_paths(yml)
 for p in paths:
     if p in generated:
+        continue
+    if p in optional:
+        if os.path.exists(os.path.join(REPO, p)):
+            print(f"optional path present: {p}")
         continue
     if not os.path.exists(os.path.join(REPO, p)):
         failures.append(f"project.yml path missing: {p}")

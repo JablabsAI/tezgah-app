@@ -1,5 +1,6 @@
 import ARKit
 import Combine
+import CoreVideo
 import QuartzCore
 import RealityKit
 import simd
@@ -11,6 +12,14 @@ struct SurfaceHit {
     let position: SIMD3<Float>
     /// Class of the ARPlaneAnchor that was hit; nil for estimated planes or without classification support.
     let planeClass: SurfaceClass?
+}
+
+/// One camera frame frozen for the one-tap selection (v3): camera image + how its pixels map to the
+/// view and to world rays. Keep it only briefly (the pixel buffer belongs to ARKit's pool).
+struct SamCapture {
+    let pixelBuffer: CVPixelBuffer
+    let geometry: SamFrameGeometry
+    let camera: PinholeCamera
 }
 
 /// Owns the ARView: session configuration (LiDAR / plane detection / occlusion), coaching overlay,
@@ -26,6 +35,8 @@ final class ARSessionManager: ObservableObject {
     @Published private(set) var isTrackingNormal = false
     /// A horizontal plane is classified as table (countertop found).
     @Published private(set) var isTableDetected = false
+    /// At least one horizontal plane is known (the one-tap selection needs a surface).
+    @Published private(set) var hasHorizontalPlane = false
 
     /// Device has LiDAR (scene reconstruction); measurements are then more precise.
     let hasLiDAR: Bool
@@ -137,16 +148,23 @@ final class ARSessionManager: ObservableObject {
         }
         if normal != isTrackingNormal { isTrackingNormal = normal }
 
-        refreshTableDetection()
+        refreshSurfaceState()
         onFrameUpdate?()
     }
 
-    private func refreshTableDetection() {
-        guard AppConfig.surfaceFilterEnabled, ARPlaneAnchor.isClassificationSupported else { return }
+    /// Throttled: any horizontal plane yet (v3) / a plane classified as table (v2-b).
+    private func refreshSurfaceState() {
         let now = CACurrentMediaTime()
         guard now - lastTableCheck >= AppConfig.tableCheckInterval else { return }
         lastTableCheck = now
         guard let frame = arView.session.currentFrame else { return }
+        let hasPlane = frame.anchors.contains { anchor in
+            guard let plane = anchor as? ARPlaneAnchor else { return false }
+            return plane.alignment == .horizontal
+        }
+        if hasPlane != hasHorizontalPlane { hasHorizontalPlane = hasPlane }
+
+        guard AppConfig.surfaceFilterEnabled, ARPlaneAnchor.isClassificationSupported else { return }
         let found = SurfaceClassifier.hasTablePlane(in: frame)
         if found != isTableDetected { isTableDetected = found }
     }
@@ -206,6 +224,58 @@ final class ARSessionManager: ObservableObject {
     /// Stone top face lift above the drawn plane: higher with scene occlusion (see AppConfig).
     var surfaceOffset: Float {
         isSceneOcclusionActive ? AppConfig.occlusionSurfaceOffset : AppConfig.surfaceOffset
+    }
+
+    // MARK: One-tap selection (v3)
+
+    /// Freezes the current frame: camera image, image <-> view mapping (`displayTransform`) and the
+    /// pinhole camera (intrinsics scaled to the image buffer, pose in world space).
+    func captureSamFrame() -> SamCapture? {
+        guard let frame = arView.session.currentFrame else { return nil }
+        let viewSize = arView.bounds.size
+        guard viewSize.width > 0, viewSize.height > 0 else { return nil }
+        let buffer = frame.capturedImage
+        let width = CVPixelBufferGetWidth(buffer)
+        let height = CVPixelBufferGetHeight(buffer)
+
+        // Normalized image (0...1, y down) -> normalized view coordinates, as ARView draws the camera
+        // feed (aspect fill). The app is portrait-only.
+        // TODO(mac): the mask overlay must lie exactly on the countertop; if it is rotated /
+        // mirrored, the displayTransform convention differs (check `SamFrameGeometry.turns` == 1 in portrait).
+        let orientation = arView.window?.windowScene?.interfaceOrientation ?? .portrait
+        let t = frame.displayTransform(for: orientation, viewportSize: viewSize)
+        let display = Affine2D(
+            a: Float(t.a), b: Float(t.b), c: Float(t.c), d: Float(t.d), tx: Float(t.tx), ty: Float(t.ty)
+        )
+        guard let geometry = SamFrameGeometry(
+            imageWidth: Float(width),
+            imageHeight: Float(height),
+            viewWidth: Float(viewSize.width),
+            viewHeight: Float(viewSize.height),
+            displayTransform: display
+        ) else { return nil }
+
+        let camera = frame.camera
+        // Intrinsics refer to `imageResolution` (normally the captured image size). Ray convention
+        // (TezgahCore `PinholeCamera`): image u -> camera +x, image v -> camera -y, looking down -z.
+        // TODO(mac): the suggested corners must sit on the real countertop corners (not mirrored /
+        // shifted); if they are mirrored left-right or up-down, flip the sign in `rayDirection`.
+        let resolution = camera.imageResolution
+        let sx: Float = resolution.width > 0 ? Float(width) / Float(resolution.width) : 1
+        let sy: Float = resolution.height > 0 ? Float(height) / Float(resolution.height) : 1
+        let k = camera.intrinsics
+        let m = camera.transform
+        let pinhole = PinholeCamera(
+            fx: k.columns.0.x * sx,
+            fy: k.columns.1.y * sy,
+            cx: k.columns.2.x * sx,
+            cy: k.columns.2.y * sy,
+            right: SIMD3<Float>(m.columns.0.x, m.columns.0.y, m.columns.0.z),
+            up: SIMD3<Float>(m.columns.1.x, m.columns.1.y, m.columns.1.z),
+            back: SIMD3<Float>(m.columns.2.x, m.columns.2.y, m.columns.2.z),
+            position: SIMD3<Float>(m.columns.3.x, m.columns.3.y, m.columns.3.z)
+        )
+        return SamCapture(pixelBuffer: buffer, geometry: geometry, camera: pinhole)
     }
 
     // MARK: Camera / projection

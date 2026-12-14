@@ -50,3 +50,34 @@
   8 mm ayarı, mesh oylaması, yüzey filtresi cihaz testi) → `docs/TODO_MAC.md`.
 - **Risk:** ARKit tezgahı `.table` yerine `.seat` sınıflarsa köşe konamaz (hızlı çıkış: `surfaceFilterEnabled = false`);
   sınıfı henüz belirlenmemiş zemin plane'i kabul edilir (karar gereği; `heightCheckUnclassifiedPlanes` ile sıkılaştırılabilir).
+
+## 2026-12-14 — v3 tek dokunuşla tezgah seçimi (SAM 2.1 Tiny, Core ML) (ios-ajani, Windows; derlenmedi)
+
+- **Model:** `tools/fetch_models.sh` (Mac, bash 3.2 + curl, `set -euo pipefail`): 3 .mlpackage (Manifest.json, model.mlmodel,
+  weights/weight.bin) `Resources/ML/`'ye; model.mlmodel sha256 doğrulanır (değerler `D:\tezgah-app\models\sam21-tiny-spec\`
+  dosyalarından, script fonksiyonlarıyla yerelde eşleşti), varsa atlar, önce `.download-*` geçici klasörüne iner.
+  `.gitignore`: `Resources/ML/*.mlpackage`. project.yml: üç paket `type: file`, `buildPhase: sources`, `optional: true`
+  (derlenip .mlmodelc olsun). Kod üretilen model sınıflarını kullanmaz. İndirme yapılmadı.
+- **TezgahCore (saf, testli):** `MaskOps` (Android MaskOps.kt portu: eşik, 4-bağlı bileşen + yakın arama, delik doldurma,
+  Moore kontur, DP açık/kapalı, 4..12 aralığı), `SamCoords` (`Affine2D` = CGAffineTransform anlamı, dönüş/ters dönüş,
+  `SamFrameGeometry`: view ↔ görüntü (displayTransform) ↔ 1024 **gerilmiş** model ↔ 256 maske, `maskToView`;
+  `PinholeCamera` ışını (u → +x, v → −y, −z bakış) + `Ray3` yatay düzlem kesişimi; `HalfFloat`), `SamPipeline`
+  (maske → dünya köşeleri; ret: noMaskAtTap / lowScore / maskFraction / rayMissedPlane / tooFar / area / selfIntersecting).
+  Testler: `SamMaskOpsTests` (9), `SamCoordsTests` (11), `SamPipelineTests` (8); beklenen değerler elle + Python aynası
+  (kontur/DP sonuçları ve uçtan uca köşe/alan: 0.328145 m²).
+- **Uygulama:** `ML/SamSegmenter` (`MLModel(contentsOf:)` + `MLDictionaryFeatureProvider`, `.cpuAndGPU`, seri kuyruk,
+  arka planda bir kez yükleme, encode/decode async, 3 maskeden en yüksek skor; çıktı okuma dataType'a göre float16
+  (bit dönüşümü) / float32 / double, strides dikkate alınır; giriş: capturedImage → `oriented(.right)` → 1024²'ye ger →
+  32BGRA, tek CIContext), `ML/SamOverlayRenderer` (ana renk %45 maske, view boyutunda), `ARSessionManager`
+  (`hasHorizontalPlane`, `captureSamFrame`: displayTransform + intrinsics (imageResolution'a ölçekli) + kamera pozu),
+  `CounterViewModel` (idle → awaitingTap → detecting → showingMask; yüzey filtresi; 1 sn maske; köşeler mevcut listeye;
+  ret → "Algılanamadı, köşeleri elle işaretle"; Vazgeç / Geri al / Sıfırla iptal eder; nesil sayacı), `ControlPanelView`
+  ("Tek dokunuşla seç" / "Vazgeç" / ilerleme), `ARScreen` (maske katmanı, ipuçları). Süreler Logger (kategori SAM):
+  yükleme, hazırlama, encode, decode (prompt), kontur, toplam. AppConfig `sam*`, `Strings.Sam`.
+- **Kontrol:** `python -I tools/static_check.py` geçti (opsiyonel project.yml yolları artık atlanıyor); `bash -n` fetch
+  script; TezgahCore'da platform import'u yok; CRLF yok; TODO_MAC.md ↔ koddaki TODO(mac) satırları birebir eşleşti.
+- **TODO(mac): 25** (22 Swift + 3 project.yml; +7 yeni: .mlpackage derleme fazı, model girişi görünümü, Float32 prompt
+  girişleri, `withUnsafeBytes`, maske katmanı hizası, köşe ışın yönü, SAM eşikleri) → `docs/TODO_MAC.md`.
+- **Risk:** xcodegen .mlpackage'ı kaynak değil kaynak-dosya (resource) yaparsa model bulunmaz (buton gizli kalır, çökme yok);
+  displayTransform/ışın işaret kuralı yanlışsa maske/köşeler kayar (tek yerde düzeltilir: TezgahCore); ilk yükleme süresi
+  (GPU özelleştirme) birkaç sn olabilir; encode süresi cihazda ölçülmeli.

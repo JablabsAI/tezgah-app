@@ -71,7 +71,8 @@ final class AppState: ObservableObject {
             session: ARSessionManager(),
             catalog: catalog,
             recorder: RecordingManager(),
-            theme: theme
+            theme: theme,
+            segmenter: SamSegmenter.makeIfAvailable()
         )
         stage = .ready(viewModel)
     }

@@ -24,3 +24,7 @@ Package.resolved
 # Python
 __pycache__/
 *.pyc
+
+# SAM 2.1 Tiny Core ML models (~80 MB), downloaded on the Mac by tools/fetch_models.sh
+Resources/ML/*.mlpackage
+Resources/ML/.download-*/

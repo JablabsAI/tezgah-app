@@ -63,6 +63,50 @@ enum AppConfig {
         )
     }
 
+    // One-tap countertop selection (v3, SAM 2.1 Tiny Core ML; docs/SAM_SPEC.md).
+    /// Off: the "Tek dokunuşla seç" button never shows. It is also hidden when the models are not
+    /// in the bundle (tools/fetch_models.sh not run) or fail to load.
+    static let samEnabled = true
+    /// SAM's own quality estimate of the best mask must reach this.
+    // TODO(mac): tune on real kitchens (log line "SAM decode ... scores"); Android uses 0.6.
+    static let samMinScore: Float = 0.6
+    /// Mask logit threshold (0 = SAM's decision boundary).
+    static let samMaskThreshold: Float = 0
+    /// Tap just outside the mask: nearest mask cell within this many cells (1 cell ≈ 4 model px).
+    static let samTapSearchRadius = 6
+    /// Douglas-Peucker start tolerance in mask cells; grown / shrunk to get min...max corners.
+    static let samSimplifyTolerance: Float = 2.5
+    static let samMinCorners = 4
+    static let samMaxCorners = 12
+    /// Selected region share of the camera image.
+    static let samMinMaskFraction: Float = 0.005
+    static let samMaxMaskFraction: Float = 0.85
+    /// Countertop area on the tapped plane (m²).
+    static let samMinAreaM2: Float = 0.05
+    static let samMaxAreaM2: Float = 15
+    /// No corner farther than this from the tapped point (m): rays near the horizon fly away.
+    static let samMaxDistanceFromTap: Float = 4
+    /// The detected mask is shown this long before the corners appear (seconds).
+    static let samMaskShowSeconds: Double = 1.0
+    /// Mask overlay opacity (brand accent color).
+    static let samMaskAlpha: CGFloat = 0.45
+
+    static var samSettings: SamSettings {
+        SamSettings(
+            maskThreshold: samMaskThreshold,
+            tapSearchRadius: samTapSearchRadius,
+            simplifyTolerance: samSimplifyTolerance,
+            minVertices: samMinCorners,
+            maxVertices: samMaxCorners,
+            minScore: samMinScore,
+            minMaskFraction: samMinMaskFraction,
+            maxMaskFraction: samMaxMaskFraction,
+            minAreaM2: samMinAreaM2,
+            maxAreaM2: samMaxAreaM2,
+            maxDistanceFromTap: samMaxDistanceFromTap
+        )
+    }
+
     // Material.
     /// Polished stone.
     static let stoneRoughness: Float = 0.25

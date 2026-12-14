@@ -1,12 +1,23 @@
 import SwiftUI
 
-/// Bottom control panel. Drawing: Geri al / Sıfırla / Bitti. Placed: Geri al / Sıfırla /
-/// Fotoğraf / Video + WhatsApp quote button.
+/// Bottom control panel. Drawing: [Tek dokunuşla seç] + Geri al / Sıfırla / Bitti. Placed: Geri al /
+/// Sıfırla / Fotoğraf / Video + WhatsApp quote button.
 struct ControlPanelView: View {
+    /// One-tap selection button (v3).
+    enum SamMode: Equatable {
+        case hidden
+        case available(enabled: Bool)
+        case awaitingTap
+        case detecting
+    }
+
     let phase: CounterViewModel.Phase
     let canUndo: Bool
     let canFinish: Bool
     let isBusy: Bool
+    let samMode: SamMode
+    let onSam: () -> Void
+    let onSamCancel: () -> Void
     let onUndo: () -> Void
     let onReset: () -> Void
     let onFinish: () -> Void
@@ -16,6 +27,9 @@ struct ControlPanelView: View {
 
     var body: some View {
         VStack(spacing: 10) {
+            if phase == .drawing {
+                samRow
+            }
             HStack(spacing: 8) {
                 PanelButton(title: Strings.Button.undo, systemImage: "arrow.uturn.backward", action: onUndo)
                     .disabled(!canUndo || isBusy)
@@ -24,7 +38,7 @@ struct ControlPanelView: View {
                 switch phase {
                 case .drawing:
                     PanelButton(title: Strings.Button.done, systemImage: "checkmark", prominent: true, action: onFinish)
-                        .disabled(!canFinish)
+                        .disabled(!canFinish || isBusy)
                 case .placed:
                     PanelButton(title: Strings.Button.photo, systemImage: "camera", action: onPhoto)
                         .disabled(isBusy)
@@ -45,6 +59,45 @@ struct ControlPanelView: View {
         }
         .padding(10)
         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+    }
+
+    @ViewBuilder
+    private var samRow: some View {
+        switch samMode {
+        case .hidden:
+            EmptyView()
+        case .available(let enabled):
+            Button(action: onSam) {
+                Label(Strings.Button.oneTap, systemImage: "wand.and.stars")
+                    .font(.headline)
+                    .frame(maxWidth: .infinity, minHeight: 48)
+            }
+            .buttonStyle(.borderedProminent)
+            .buttonBorderShape(.roundedRectangle(radius: 14))
+            .disabled(!enabled)
+        case .awaitingTap:
+            Button(action: onSamCancel) {
+                Label(Strings.Button.cancel, systemImage: "xmark")
+                    .font(.headline)
+                    .frame(maxWidth: .infinity, minHeight: 48)
+            }
+            .buttonStyle(.bordered)
+            .buttonBorderShape(.roundedRectangle(radius: 14))
+        case .detecting:
+            HStack(spacing: 12) {
+                ProgressView()
+                Text(Strings.Sam.detecting)
+                    .font(.subheadline.weight(.medium))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                Spacer(minLength: 0)
+                Button(Strings.Button.cancel, action: onSamCancel)
+                    .buttonStyle(.bordered)
+                    .frame(minHeight: 44)
+            }
+            .padding(.horizontal, 6)
+            .frame(minHeight: 48)
+        }
     }
 }
 

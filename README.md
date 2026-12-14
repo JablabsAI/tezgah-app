@@ -25,11 +25,16 @@ SwiftUI + ARKit + RealityKit, minimum iOS 17. Ağ çağrısı yok, API anahtarı
    ```sh
    brew install xcodegen
    ```
-2. Proje klasörüne gir ve Xcode projesini üret:
+2. Proje klasörüne gir, (isteğe bağlı) tek dokunuşla seçim modellerini indir ve Xcode projesini üret:
    ```sh
    cd tezgah-ar-ios
+   bash tools/fetch_models.sh   # isteğe bağlı, ~80 MB, bir kez
    xcodegen
    ```
+   `fetch_models.sh` SAM 2.1 Tiny Core ML modellerini (Hugging Face `apple/coreml-sam2.1-tiny`, Apache-2.0)
+   `Resources/ML/` altına indirir ve doğrular; zaten varsa atlar. Modeller git'e girmez.
+   **Modeller olmadan uygulama çalışır, sadece "Tek dokunuşla seç" butonu gizli olur.** Modelleri sonradan
+   indirirseniz tekrar `xcodegen` çalıştırın.
    `TezgahAR.xcodeproj` ve `Config/Info.plist` oluşur (ikisi de git'e girmez; `project.yml` değişince tekrar `xcodegen`).
 3. Projeyi aç:
    ```sh
@@ -53,7 +58,8 @@ Personal Team ile kurulan uygulama 7 gün çalışır; sonra Xcode'dan tekrar Ru
 
 ## Testler
 
-Çekirdek mantık (`Packages/TezgahCore`: çokgen/ear-clipping, ölçü, fiyat, JSON modelleri, WhatsApp mesajı)
+Çekirdek mantık (`Packages/TezgahCore`: çokgen/ear-clipping, ölçü, fiyat, JSON modelleri, WhatsApp mesajı,
+yüzey filtresi, tek dokunuşla seçimin maske/kontur/koordinat/ışın matematiği)
 saf Swift'tir, Mac'te doğrudan test edilir:
 
 ```sh
@@ -80,7 +86,8 @@ TezgahAR/                   uygulama: App/, AR/, Brand/, Catalog/, Capture/, Flo
 Resources/Brand/            BrandConfig.json + logo.png            (klasör referansı → bundle'da "Brand/")
 Resources/Catalog/          catalog.json + Textures/*.jpg          (klasör referansı → bundle'da "Catalog/")
 Resources/Assets.xcassets   AppIcon (tek 1024 px) + AccentColor
-tools/                      demo katalog / yer tutucu görsel üretimi, statik kontrol (Python, sadece stdlib)
+Resources/ML/               SAM 2.1 Tiny .mlpackage'ları (git'e girmez; tools/fetch_models.sh indirir)
+tools/                      demo katalog / yer tutucu görsel üretimi, statik kontrol (Python), model indirme (bash)
 docs/                       TODO_MAC.md (Mac'te doğrulanacaklar), IOS_LOG.md (geliştirme günlüğü)
 ```
 
@@ -145,6 +152,8 @@ python -I tools/make_brand_placeholders.py     # logo, AppIcon ve AccentColor ye
 
 1. Açılışta AR rehberi: telefonu tezgahın üstünde yavaşça gezdirin.
 2. Tezgahın köşelerine sırayla dokunun (L / U şekiller dahil, sınırsız nokta). "Geri al", "Sıfırla", "Bitti" (≥3 nokta).
+   Ya da (modeller varsa) **"Tek dokunuşla seç"** → tezgahın üstüne bir kez dokunun: tezgah algılanır, maske kısa
+   süre görünür, köşeler önerilir (düzenlenebilir; sonra "Bitti"). Algılanamazsa köşeleri elle işaretleyin.
 3. "Bitti": taş yüzeye oturur (+2 mm), ön kenarlarda 2 cm'lik kenar bandı.
 4. Alttaki şeritten taş seçin; malzeme anında değişir.
 5. Alan, kenarlar ve tahmini fiyat kartta; kenar uzunlukları kenarların üstünde.
@@ -165,4 +174,6 @@ python -I tools/make_brand_placeholders.py     # logo, AppIcon ve AccentColor ye
 - Video kaydı ReplayKit ile ekranın tamamını kaydeder (durdur butonu dahil). İlk kullanımda iOS izin sorar.
 - Uygulama arka plana alınırsa kayıt durdurulup kaydedilmeye çalışılır.
 - Dokular tek parça tekrar eder (repeat); çok küçük kaynak görsellerde (≈500 px) tekrar deseni belirgin olabilir.
+- Tek dokunuşla seçim (SAM) ilk kullanımda model yükleme nedeniyle birkaç saniye sürebilir; tek düzlem (dokunulan
+  yüksekliğindeki yatay düzlem) varsayar; köşe önerisi her zaman elle düzeltilebilir, manuel çizim her zaman kullanılabilir.
 - Windows'ta yazıldı; ilk Mac derlemesinde doğrulanacak noktalar `docs/TODO_MAC.md`'de.

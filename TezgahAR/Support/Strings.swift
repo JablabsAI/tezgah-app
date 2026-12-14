@@ -36,7 +36,17 @@ enum Strings {
         }
     }
 
+    /// One-tap countertop selection (v3).
+    enum Sam {
+        static let tapOnce = "Tezgahın üstüne bir kez dokun"
+        static let detecting = "Tezgah algılanıyor…"
+        static let failed = "Algılanamadı, köşeleri elle işaretle"
+        static let cornersReady = "Köşeler hazır. Gerekirse düzelt, sonra “Bitti”ye bas."
+    }
+
     enum Button {
+        static let oneTap = "Tek dokunuşla seç"
+        static let cancel = "Vazgeç"
         static let undo = "Geri al"
         static let reset = "Sıfırla"
         static let done = "Bitti"
