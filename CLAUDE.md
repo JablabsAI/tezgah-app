@@ -81,7 +81,7 @@ Türkçe, sade, premium: kamera tam ekran, kontroller yarı saydam (material blu
 - Ağ çağrısı yok, API anahtarı yok. İndirme yok. Yayın/push yok (GitHub'a kullanıcı yükler).
 - Her adım `docs/IOS_LOG.md`'ye 2-4 satır. Kod/yorum İngilizce, UI Türkçe, rapor Türkçe.
 
-## Sonraki turlar (kullanıcı onayı 2026-12-14; v1 bitene kadar YAPMA) — v2-a ve v2-b yapıldı (2026-12-14), sırada v3
+## Sonraki turlar (kullanıcı onayı 2026-12-14; v1 bitene kadar YAPMA) — v2-a, v2-b ve v3 yapıldı (2026-12-14; derlenmedi, Mac doğrulaması bekliyor: docs/TODO_MAC.md)
 v1 (yukarıdaki akış) bitip commit'lendikten sonra, sırayla:
 - **v2-a Occlusion:** Yukarıdaki "Occlusion YOK" kuralı v2'de kalkar. LiDAR'lı cihazda `arView.environment.sceneUnderstanding.options`
   içine `.occlusion` (sahne mesh'i eşyaları taşın önüne alır); destekleniyorsa people occlusion
