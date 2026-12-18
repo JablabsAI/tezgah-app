@@ -45,7 +45,7 @@ Tüm TODO(mac)'ler `docs/TODO_MAC.md`'de listelenir.
 
 ## Akış
 1. Açılış: ARCoachingOverlayView (goal `.horizontalPlane`) + ipucu "Telefonu tezgahın üstünde yavaşça gezdir".
-2. Sınır çizme: dokunma → raycast (yatay; önce existingPlaneGeometry, sonra estimatedPlane) → küçük işaret + noktalar
+2. Sınır çizme: dokunma → dokunma zinciri `resolveTap` (existingPlaneGeometry → estimatedPlane → existingPlaneInfinite → hatırlanan tezgah yüksekliği → zemin+0,90 m; son ikisi "yaklaşık"; beyaz/desensiz tezgah için, cihaz testi 2026-12-17)  → küçük işaret + noktalar
    arası çizgi; sınırsız nokta (L/U). Butonlar "Geri al", "Sıfırla", "Bitti" (≥3 nokta).
 3. Taş giydirme ("Bitti"): noktalar ilk noktanın yüksekliğindeki yatay düzleme izdüşürülür; ear-clipping; MeshDescriptor;
    yüzeyin **+2 mm** üstünde. Ön kenar bandı: **2 cm** dikey şerit (üst yüzden aşağı); ön kenar = dışa bakan normali
@@ -96,3 +96,6 @@ v1 (yukarıdaki akış) bitip commit'lendikten sonra, sırayla:
   Mac'te indirir (indirme kullanıcı onayıyla). Akış Android tur C ile aynı: dokun → kare dondur → maske → kontur →
   Douglas-Peucker → plane'e ışın kesişimi → köşe önerisi (düzenlenebilir); manuel işaretleme her zaman yedek.
   Saf kontur/sadeleştirme/koordinat mantığı TezgahCore'da testli. Referans: Android `sam/MaskOps.kt`, `SamCoords.kt`.
+
+## Teşhis modu
+Üst rozete 2 sn basınca açılır/kapanır (Release dahil): ARKit noktaları/plane'leri + LiDAR, takip, plane listesi, zemin/tezgah y, son dokunuş zinciri, SAM süre/skor. Cihaz testi videolarında AÇIK çekilmeli.
