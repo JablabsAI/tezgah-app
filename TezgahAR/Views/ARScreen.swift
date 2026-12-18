@@ -64,7 +64,12 @@ struct ARScreen: View {
 
     private var controls: some View {
         VStack(spacing: 10) {
-            TopBar(theme: theme, hint: session.isCoachingActive ? nil : hintText, toast: viewModel.toast)
+            TopBar(theme: theme, hint: session.isCoachingActive ? nil : hintText, toast: viewModel.toast) {
+                viewModel.toggleDiagnostics()
+            }
+
+            // Hidden diagnostics (long press on the top bar); renders nothing while off.
+            DiagnosticsOverlayView(store: session.diagnostics)
 
             Spacer(minLength: 0)
 
@@ -75,7 +80,7 @@ struct ARScreen: View {
                             item: viewModel.selectedItem,
                             measurement: measurement,
                             estimate: estimate,
-                            isApproximate: !viewModel.hasLiDAR
+                            isApproximate: viewModel.isMeasurementApproximate
                         )
                     }
                     CatalogStripView(
@@ -135,6 +140,8 @@ struct ARScreen: View {
         case .drawing:
             switch viewModel.pointCount {
             case 0:
+                // White / glossy countertop ARKit cannot see: suggest putting something textured on it.
+                if viewModel.showsSurfaceTip { return Strings.Hint.whiteSurfaceTip }
                 // v2-b: ARKit classified a plane as table -> tell the user the countertop is found.
                 return session.isTableDetected ? Strings.Hint.counterFound : Strings.Hint.tapFirstCorner
             case 1, 2: return Strings.Hint.tapNextCorner
@@ -152,11 +159,12 @@ struct ARScreen: View {
     }
 }
 
-/// Logo + current hint / toast.
+/// Logo + current hint / toast. A 2 s long press toggles the hidden diagnostics mode.
 private struct TopBar: View {
     let theme: BrandTheme
     let hint: String?
     let toast: String?
+    let onLongPress: () -> Void
 
     var body: some View {
         HStack(alignment: .center, spacing: 10) {
@@ -184,6 +192,27 @@ private struct TopBar: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .onLongPressGesture(minimumDuration: AppConfig.diagnosticsLongPress, perform: onLongPress)
         .animation(.easeInOut(duration: 0.2), value: toast ?? hint)
+    }
+}
+
+/// Hidden diagnostics text (monospaced, readable in screen recordings). Nothing while off.
+private struct DiagnosticsOverlayView: View {
+    @ObservedObject var store: DiagnosticsStore
+
+    var body: some View {
+        if store.isEnabled {
+            Text(store.text)
+                .font(.system(size: 12, weight: .regular, design: .monospaced))
+                .foregroundStyle(.white)
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(8)
+                .background(Color.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .allowsHitTesting(false)
+        }
     }
 }

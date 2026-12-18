@@ -81,3 +81,34 @@
 - **Risk:** xcodegen .mlpackage'ı kaynak değil kaynak-dosya (resource) yaparsa model bulunmaz (buton gizli kalır, çökme yok);
   displayTransform/ışın işaret kuralı yanlışsa maske/köşeler kayar (tek yerde düzeltilir: TezgahCore); ilk yükleme süresi
   (GPU özelleştirme) birkaç sn olabilir; encode süresi cihazda ölçülmeli.
+
+## 2026-12-18 — Düzeltme 1: beyaz tezgahta "Yüzey bulunamadı" (ios-ajani, Windows; derlenmedi)
+
+- **Cihaz testi 1 (2026-12-17):** 3bcc352 derlendi ve iPhone'da açıldı; düz beyaz parlak laminat tezgahta her dokunuşta
+  (manuel + SAM) "Yüzey bulunamadı" → existingPlaneGeometry ve estimatedPlane boş (büyük olasılıkla LiDAR'sız cihaz).
+- **Yedek zinciri** (`ARSessionManager.resolveTap` → `TapResolution`): existingPlaneGeometry → estimatedPlane →
+  existingPlaneInfinite (en yakından uzağa, ilk kabul edilen; v2-b filtresi her sonuca; sonsuz plane sınıfsızsa da
+  yükseklik kontrolü, kameradan ≤ 4 m) → hatırlanan tezgah yüksekliği (ilk kabul edilen ölçülmüş dokunuşun y'si; yoksa en
+  büyük `.table` ya da zeminden 0,80–1,00 m'deki en büyük plane; zemin biliniyorsa aralık dışı hatırlanan y yok sayılır)
+  → zemin + `assumedCounterHeight` (0,90). 4-5: `arView.ray(through:)` ışını ile y = sabit düzlem kesişimi. Her nokta
+  `HitSource` taşır; 4-5 kaynaklı köşe varsa ölçü "yaklaşık" (LiDAR'da da; kart + WhatsApp). Gerçekten gözlenen yüzeyin
+  reddi (plane sınırı içi, LiDAR derinliği) zinciri bitirir (v2-b zemin reddi korunur; `observedRejectionStopsChain`).
+  "Yüzey bulunamadı" yalnızca tüm zincir boşsa. "Sıfırla" hatırlanan yüksekliği siler.
+- **SAM:** dokunma noktası aynı zincirden; köşe düzlemi y'si = zincirin y'si; köşeler dokunuşun kaynağını alır.
+- **İpucu:** coaching sonrası ~8 sn tezgah yüksekliğinde yüzey yoksa ya da 2 ardışık "bulunamadı" → "Beyaz veya parlak
+  tezgahlarda üzerine bir kitap, havlu ya da gazete koyup telefonu yavaşça gezdir." (ilk köşe ipucunun yerine + 6 sn toast).
+- **Teşhis modu (gizli, Release'te de):** üst rozete 2 sn bas → `debugOptions` (özellik noktaları, anchor geometri/orijin,
+  LiDAR'da sahne mesh'i) + üstte 12 pt monospaced metin (LiDAR, plane/mesh sınıflandırma, takip + neden, yatay plane
+  sayısı + en büyük 5'in y/alan/sınıfı, zemin y, hatırlanan tezgah y, son dokunuşun zincir adımları ve sonucu, SAM süre/
+  skor/köşe/ret). Logger kategori "AR": her dokunuş tek satır. Yeni dosya `AR/Diagnostics.swift`.
+- **TezgahCore:** `CounterHeight.swift` (HitSource, CounterHeightPlane, planeCandidateY, fallbackPlane, intersect
+  (mevcut `Ray3` + mesafe), isRejectionFinal, filterSettings, isCounterSurfaceKnown, isMeasurementApproximate) +
+  `CounterHeightTests` (15 test; değerler elle: ör. kamera 1,45 m, ışın (0,−0,3,−1), düzlem 0,90 → z = −1,8333, mesafe 1,914).
+- **Kontrol:** `python -I tools/static_check.py` geçti; TODO_MAC.md ↔ kod TODO(mac) satırları birebir; değişen dosyalar
+  derleyici gözüyle okundu (isim çakışması için `ARDiagnostics` / `SessionLog`, `DiagnosticsStore` init içinde, uzun `+`
+  zincirleri yerine interpolasyon, `onLongPressGesture(minimumDuration:perform:)`).
+- **TODO(mac): 26** (23 Swift + 3 project.yml; +4 yeni: `existingPlaneInfinite`, `ray(through:)`, `DebugOptions`, beyaz tezgah
+  cihaz testi). Eski derleme maddeleri 3bcc352 derlendiği için büyük olasılıkla tamam (TODO_MAC.md başındaki not).
+- **Risk:** LiDAR'sız cihazda zemin de görülmemişse (hiç plane yok) zincir yine boş kalır → ipucu (kitap/havlu). Zemin
+  plane'i tezgahın altına doğru genişlemişse tezgaha dokunuş "zemin" diye reddedilebilir (teşhis satırında `plane: red
+  class=floor`) → `observedRejectionStopsChain = false`. Varsayılan 0,90 m yanlışsa köşeler biraz kayar (yaklaşık etiketi var).

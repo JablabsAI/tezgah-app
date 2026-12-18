@@ -1,17 +1,36 @@
 import ARKit
 import Combine
 import CoreVideo
+import Foundation
+import os
 import QuartzCore
 import RealityKit
 import simd
 import TezgahCore
 import UIKit
 
-/// Result of a tap raycast on a horizontal surface.
+/// A tapped point on a horizontal surface.
 struct SurfaceHit {
     let position: SIMD3<Float>
-    /// Class of the ARPlaneAnchor that was hit; nil for estimated planes or without classification support.
+    /// Class of the ARPlaneAnchor that was hit; nil for estimated planes / height fallbacks or
+    /// without classification support.
     let planeClass: SurfaceClass?
+    /// Which step of the fallback chain produced the point (approximate for the height fallbacks).
+    let source: HitSource
+}
+
+/// Outcome of the tap fallback chain (`ARSessionManager.resolveTap`).
+enum TapResolution {
+    case accepted(SurfaceHit)
+    /// The surface filter rejected what the ray met and no fallback applied.
+    case rejected(SurfaceRejection)
+    /// Nothing at all along the ray (no plane, no estimate, no known height).
+    case notFound
+}
+
+/// AR logging (Console: subsystem = bundle id, category "AR"): every tap with its chain steps.
+enum SessionLog {
+    static let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "tezgahar", category: "AR")
 }
 
 /// One camera frame frozen for the one-tap selection (v3): camera image + how its pixels map to the
@@ -37,6 +56,15 @@ final class ARSessionManager: ObservableObject {
     @Published private(set) var isTableDetected = false
     /// At least one horizontal plane is known (the one-tap selection needs a surface).
     @Published private(set) var hasHorizontalPlane = false
+    /// Something looks like the countertop (table plane / plane at countertop height / remembered
+    /// height). Staying false for a while shows the "put a book on it" tip.
+    @Published private(set) var isCounterSurfaceKnown = false
+
+    /// Hidden diagnostics overlay (long press on the top bar; also in Release builds).
+    let diagnostics: DiagnosticsStore
+    /// World height of the first accepted tap on a measured surface: the countertop height for the
+    /// fallback chain. Cleared by "Sıfırla".
+    private(set) var rememberedCounterY: Float?
 
     /// Device has LiDAR (scene reconstruction); measurements are then more precise.
     let hasLiDAR: Bool
@@ -67,6 +95,7 @@ final class ARSessionManager: ObservableObject {
         isMeshClassificationActive = AppConfig.surfaceFilterEnabled
             && ARWorldTrackingConfiguration.supportsSceneReconstruction(.meshWithClassification)
         arView = ARView(frame: .zero, cameraMode: .ar, automaticallyConfigureSession: false)
+        diagnostics = DiagnosticsStore()
         coachingOverlay = ARCoachingOverlayView()
         drawingAnchor = AnchorEntity(world: SIMD3<Float>(0, 0, 0))
         configureView()
@@ -152,54 +181,200 @@ final class ARSessionManager: ObservableObject {
         onFrameUpdate?()
     }
 
-    /// Throttled: any horizontal plane yet (v3) / a plane classified as table (v2-b).
+    /// Throttled: any horizontal plane yet (v3) / countertop surface known (tip) / a plane classified
+    /// as table (v2-b) / diagnostics text.
     private func refreshSurfaceState() {
         let now = CACurrentMediaTime()
         guard now - lastTableCheck >= AppConfig.tableCheckInterval else { return }
         lastTableCheck = now
         guard let frame = arView.session.currentFrame else { return }
-        let hasPlane = frame.anchors.contains { anchor in
-            guard let plane = anchor as? ARPlaneAnchor else { return false }
-            return plane.alignment == .horizontal
-        }
+        let planes = SurfaceClassifier.horizontalPlanes(in: frame)
+        let hasPlane = !planes.isEmpty
         if hasPlane != hasHorizontalPlane { hasHorizontalPlane = hasPlane }
+
+        let settings = AppConfig.surfaceFilterSettings
+        let floorY = SurfaceFilter.floorY(
+            planes: planes,
+            cameraY: frame.camera.transform.columns.3.y,
+            settings: settings
+        )
+        let counterKnown = CounterHeight.isCounterSurfaceKnown(
+            rememberedY: rememberedCounterY,
+            planes: planes,
+            floorY: floorY,
+            settings: settings
+        )
+        if counterKnown != isCounterSurfaceKnown { isCounterSurfaceKnown = counterKnown }
+
+        if diagnostics.isEnabled {
+            diagnostics.update(ARDiagnostics.text(
+                hasLiDAR: hasLiDAR,
+                planeClassification: ARPlaneAnchor.isClassificationSupported,
+                meshClassification: isMeshClassificationActive,
+                tracking: ARDiagnostics.tracking(frame.camera.trackingState),
+                planes: planes,
+                floorY: floorY,
+                rememberedY: rememberedCounterY,
+                lastTap: diagnostics.lastTap,
+                lastSam: diagnostics.lastSam
+            ))
+        }
 
         guard AppConfig.surfaceFilterEnabled, ARPlaneAnchor.isClassificationSupported else { return }
         let found = SurfaceClassifier.hasTablePlane(in: frame)
         if found != isTableDetected { isTableDetected = found }
     }
 
-    // MARK: Raycast
+    // MARK: Diagnostics
 
-    /// Surface under a screen point: existing plane geometry first (with its plane class), then an
-    /// estimated plane (LiDAR depth makes the estimate precise).
-    func raycastHorizontal(at point: CGPoint) -> SurfaceHit? {
-        let targets: [ARRaycastQuery.Target] = [.existingPlaneGeometry, .estimatedPlane]
-        for target in targets {
-            if let result = arView.raycast(from: point, allowing: target, alignment: .horizontal).first {
+    /// Hidden diagnostics: ARKit debug drawing (feature points, plane geometry / origins, LiDAR mesh)
+    /// + text overlay (see `ARDiagnostics.text`).
+    // TODO(mac): `ARView.DebugOptions` members `.showFeaturePoints / .showAnchorGeometry / .showAnchorOrigins /
+    // .showSceneUnderstanding` compile; on device a 2 s long press on the top bar toggles yellow feature
+    // points + plane outlines and the text overlay (readable in a screen recording).
+    func setDiagnosticsEnabled(_ enabled: Bool) {
+        diagnostics.setEnabled(enabled)
+        if enabled {
+            var options: ARView.DebugOptions = [.showFeaturePoints, .showAnchorGeometry, .showAnchorOrigins]
+            if hasLiDAR {
+                options.insert(.showSceneUnderstanding)
+            }
+            arView.debugOptions = options
+            lastTableCheck = 0
+        } else {
+            arView.debugOptions = []
+        }
+    }
+
+    // MARK: Tap -> countertop point (fallback chain)
+
+    /// Countertop point under a screen point. Chain (first acceptable result wins, each raycast's
+    /// results nearest first, v2-b surface filter on every raycast result):
+    /// 1. `.existingPlaneGeometry` (inside a detected plane, with its class),
+    /// 2. `.estimatedPlane` (feature points; LiDAR depth),
+    /// 3. `.existingPlaneInfinite` (a detected plane extended; height-checked, max distance),
+    /// 4. remembered countertop height (first accepted tap, or the table / countertop-height plane),
+    /// 5. floor + `AppConfig.assumedCounterHeight` (floor must be known).
+    /// 4 and 5 intersect the camera ray with a horizontal plane: the point is "approximate".
+    /// A rejection of a really observed surface (plane extent, LiDAR estimate) stops the chain.
+    func resolveTap(at point: CGPoint) -> TapResolution {
+        let frame = arView.session.currentFrame
+        let settings = AppConfig.surfaceFilterSettings
+        let planes: [SurfacePlane] = frame.map { SurfaceClassifier.horizontalPlanes(in: $0) } ?? []
+        var floorY: Float?
+        if let frame {
+            floorY = SurfaceFilter.floorY(planes: planes, cameraY: frame.camera.transform.columns.3.y, settings: settings)
+        }
+        let camera = cameraPosition
+        var steps: [String] = []
+        var firstRejection: SurfaceRejection?
+
+        // TODO(mac): `ARRaycastQuery.Target.existingPlaneInfinite` with `alignment: .horizontal` returns
+        // hits on detected horizontal planes extended without bounds (results sorted nearest first).
+        let raycasts: [(target: ARRaycastQuery.Target, source: HitSource)] = [
+            (target: .existingPlaneGeometry, source: .plane),
+            (target: .estimatedPlane, source: .estimated),
+            (target: .existingPlaneInfinite, source: .infinitePlane),
+        ]
+        for step in raycasts {
+            let results = arView.raycast(from: point, allowing: step.target, alignment: .horizontal)
+            if results.isEmpty {
+                steps.append(step.source.rawValue + ": -")
+                continue
+            }
+            for result in results {
                 let column = result.worldTransform.columns.3
+                let position = SIMD3<Float>(column.x, column.y, column.z)
+                if step.source == .infinitePlane, simd_distance(position, camera) > AppConfig.fallbackMaxDistance {
+                    steps.append(step.source.rawValue + ": " + Strings.Diagnostics.tooFar)
+                    continue
+                }
                 var planeClass: SurfaceClass?
                 if let plane = result.anchor as? ARPlaneAnchor {
                     planeClass = SurfaceClassifier.surfaceClass(of: plane)
                 }
-                return SurfaceHit(position: SIMD3<Float>(column.x, column.y, column.z), planeClass: planeClass)
+                let hit = SurfaceHit(position: position, planeClass: planeClass, source: step.source)
+                switch evaluateSurface(hit, frame: frame, floorY: floorY) {
+                case .accepted(let acceptance):
+                    steps.append(step.source.rawValue + ": ok \(acceptance) y=" + ARDiagnostics.meters(position.y))
+                    return finishTap(.accepted(hit), steps: steps, point: point)
+                case .rejected(let rejection):
+                    steps.append(step.source.rawValue + ": red " + ARDiagnostics.describe(rejection) + " y=" + ARDiagnostics.meters(position.y))
+                    if firstRejection == nil { firstRejection = rejection }
+                    if AppConfig.observedRejectionStopsChain,
+                       CounterHeight.isRejectionFinal(source: step.source, hasDepth: hasLiDAR) {
+                        return finishTap(.rejected(rejection), steps: steps, point: point)
+                    }
+                }
             }
         }
-        return nil
+
+        // 4 / 5: the camera ray through the tap meets the countertop height.
+        if let fallback = CounterHeight.fallbackPlane(
+            rememberedY: rememberedCounterY,
+            planes: planes,
+            floorY: floorY,
+            settings: settings,
+            assumedHeight: AppConfig.assumedCounterHeight
+        ) {
+            // TODO(mac): `ARView.ray(through:)` -> `(origin: SIMD3<Float>, direction: SIMD3<Float>)?` in world
+            // space (RealityKit, iOS 13+); direction normalized. Check a remembered-height corner lands on the
+            // countertop edge (diagnostics: source "rememberedHeight").
+            if let ray = arView.ray(through: point),
+               let position = CounterHeight.intersect(
+                   origin: ray.origin,
+                   direction: ray.direction,
+                   planeY: fallback.y,
+                   maxDistance: AppConfig.fallbackMaxDistance
+               ) {
+                steps.append(fallback.source.rawValue + ": ok y=" + ARDiagnostics.meters(fallback.y))
+                let hit = SurfaceHit(position: position, planeClass: nil, source: fallback.source)
+                return finishTap(.accepted(hit), steps: steps, point: point)
+            }
+            steps.append(fallback.source.rawValue + ": " + Strings.Diagnostics.rayMissed)
+        } else {
+            steps.append(Strings.Diagnostics.heightUnknown)
+        }
+        if let firstRejection {
+            return finishTap(.rejected(firstRejection), steps: steps, point: point)
+        }
+        return finishTap(.notFound, steps: steps, point: point)
+    }
+
+    /// Remembers the countertop height (first accepted measured tap), logs the tap, feeds diagnostics.
+    private func finishTap(_ resolution: TapResolution, steps: [String], point: CGPoint) -> TapResolution {
+        let summary: String
+        switch resolution {
+        case .accepted(let hit):
+            if rememberedCounterY == nil, hit.source.isMeasured {
+                rememberedCounterY = hit.position.y
+            }
+            summary = Strings.Diagnostics.accepted + " " + hit.source.rawValue
+        case .rejected(let rejection):
+            summary = Strings.Diagnostics.rejected + " " + ARDiagnostics.describe(rejection)
+        case .notFound:
+            summary = Strings.Diagnostics.notFound
+        }
+        let line = steps.joined(separator: " | ") + " => " + summary
+        SessionLog.logger.info("tap (\(Int(point.x)), \(Int(point.y))): \(line, privacy: .public)")
+        diagnostics.lastTap = line
+        lastTableCheck = 0
+        return resolution
+    }
+
+    /// "Sıfırla": forget the remembered countertop height.
+    func resetCounterHeight() {
+        rememberedCounterY = nil
     }
 
     /// v2-b: may this hit be a countertop corner? Plane class, LiDAR mesh class around the point and,
-    /// as a fallback, the height above the floor (TezgahCore `SurfaceFilter`).
-    func evaluateSurface(_ hit: SurfaceHit) -> SurfaceDecision {
+    /// as a fallback, the height above the floor (TezgahCore `SurfaceFilter`). Infinite planes are
+    /// height-checked even when unclassified (`CounterHeight.filterSettings`).
+    private func evaluateSurface(_ hit: SurfaceHit, frame: ARFrame?, floorY: Float?) -> SurfaceDecision {
         guard AppConfig.surfaceFilterEnabled else { return .accepted(.unverified) }
-        let settings = AppConfig.surfaceFilterSettings
-        guard let frame = arView.session.currentFrame else {
-            return SurfaceFilter.decide(
-                pointY: hit.position.y, planeClass: hit.planeClass, meshClass: nil, floorY: nil, settings: settings
-            )
-        }
+        let settings = CounterHeight.filterSettings(for: hit.source, base: AppConfig.surfaceFilterSettings)
         var meshClass: SurfaceClass?
-        if isMeshClassificationActive {
+        if isMeshClassificationActive, let frame {
             meshClass = SurfaceClassifier.meshClass(
                 near: hit.position,
                 in: frame,
@@ -207,11 +382,6 @@ final class ARSessionManager: ObservableObject {
                 minShare: AppConfig.meshClassMinShare
             )
         }
-        let floorY = SurfaceFilter.floorY(
-            planes: SurfaceClassifier.horizontalPlanes(in: frame),
-            cameraY: frame.camera.transform.columns.3.y,
-            settings: settings
-        )
         return SurfaceFilter.decide(
             pointY: hit.position.y,
             planeClass: hit.planeClass,

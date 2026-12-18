@@ -53,6 +53,29 @@ enum AppConfig {
     /// How often the "countertop found" state is refreshed (seconds).
     static let tableCheckInterval: Double = 0.5
 
+    // Tap fallback chain (white / glossy countertops ARKit cannot see without LiDAR).
+    /// Last resort: countertop this high above the known floor (m). The corner is "approximate".
+    // TODO(mac): white countertop on a device without LiDAR: taps give corners (diagnostics: source
+    // infinitePlane / rememberedHeight / assumedHeight) that sit on the countertop edge; tune 0.90 / 4 m.
+    static let assumedCounterHeight: Float = 0.90
+    /// Infinite-plane / height-fallback points farther than this from the camera are dropped (m):
+    /// rays near the horizon fly away.
+    static let fallbackMaxDistance: Float = 4.0
+    /// A rejected surface that was really observed at the tap (inside a plane's extent, LiDAR depth)
+    /// ends the chain with the hint (keeps v2-b's floor rejection). false = always try the fallbacks.
+    static let observedRejectionStopsChain = true
+    /// No countertop-height surface this long after coaching (s) -> "put a book on it" tip ...
+    static let surfaceTipDelay: Double = 8.0
+    /// ... or this many "surface not found" taps in a row.
+    static let surfaceTipAfterMisses = 2
+    /// How long the tip stays as a toast (s); it also replaces the first-corner hint.
+    static let surfaceTipToastDuration: Double = 6.0
+
+    // Diagnostics (hidden; long press on the top bar, also in Release).
+    static let diagnosticsLongPress: Double = 2.0
+    /// Planes listed in the overlay (biggest first).
+    static let diagnosticsMaxPlanes = 5
+
     static var surfaceFilterSettings: SurfaceFilterSettings {
         SurfaceFilterSettings(
             minHeight: counterMinHeight,

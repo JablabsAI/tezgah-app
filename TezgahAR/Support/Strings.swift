@@ -12,6 +12,8 @@ enum Strings {
         static let surfaceNotFound = "Yüzey bulunamadı. Telefonu biraz gezdirip tekrar dokun."
         /// Coaching done and ARKit classified a plane as table.
         static let counterFound = "Tezgah bulundu, köşelerine dokun"
+        /// No countertop-height surface for a while, or two taps in a row found nothing.
+        static let whiteSurfaceTip = "Beyaz veya parlak tezgahlarda üzerine bir kitap, havlu ya da gazete koyup telefonu yavaşça gezdir."
 
         /// Tap rejected by the surface filter (shown briefly).
         static func wrongSurface(_ rejection: SurfaceRejection) -> String {
@@ -109,6 +111,30 @@ enum Strings {
                 return "Yüzey oluşturulamadı. Sıfırlayıp tekrar dene."
             }
         }
+    }
+
+    /// Hidden diagnostics mode (long press on the top bar). Technical text, read from screen recordings.
+    enum Diagnostics {
+        static let enabled = "Teşhis modu açık"
+        static let disabled = "Teşhis modu kapalı"
+        static let yes = "var"
+        static let no = "yok"
+        static let planeClassification = "plane sınıf"
+        static let meshClassification = "mesh sınıf"
+        static let tracking = "takip"
+        static let horizontalPlanes = "yatay plane"
+        static let floor = "zemin"
+        static let counter = "tezgah"
+        static let tap = "dokunuş"
+        static let accepted = "KABUL"
+        static let rejected = "RED"
+        static let notFound = "BULUNAMADI"
+        static let tooFar = "çok uzak"
+        static let rayMissed = "ışın kesmedi"
+        static let heightUnknown = "yükseklik bilinmiyor"
+        static let score = "skor"
+        static let corners = "köşe"
+        static let failed = "hata"
     }
 
     enum Accessibility {

@@ -41,7 +41,7 @@ final class CounterViewModel: ObservableObject {
     @Published private(set) var selectedItem: CatalogItem?
     @Published private(set) var measurement: CounterMeasurement?
     @Published private(set) var estimate: PriceEstimate?
-    /// Transient message (toast). Shown for `AppConfig.toastDuration` unless set via `showBriefToast`.
+    /// Transient message (toast). Shown for `AppConfig.toastDuration` unless set via `showToast(_:seconds:)`.
     @Published var toast: String? {
         didSet {
             toastSeconds = pendingToastSeconds ?? AppConfig.toastDuration
@@ -56,6 +56,11 @@ final class CounterViewModel: ObservableObject {
     @Published private(set) var samOverlay: UIImage?
     /// Models present and not failed to load.
     @Published private(set) var isSamUsable: Bool
+    /// "Put a book on it" tip replaces the first-corner hint (no countertop surface for a while,
+    /// or repeated "surface not found").
+    @Published private(set) var showsSurfaceTip = false
+    /// Measurement label "yaklaşık": no LiDAR, or a corner came from a height fallback. Set at "Bitti".
+    @Published private(set) var isMeasurementApproximate = true
 
     let session: ARSessionManager
     let catalog: CatalogStore
@@ -65,8 +70,13 @@ final class CounterViewModel: ObservableObject {
     /// nil when one-tap selection is off or the models are not in the bundle.
     let segmenter: SamSegmenter?
 
-    /// Tapped corners, world space.
+    /// Tapped corners, world space, and where each came from (same order / count).
     private var worldPoints: [SIMD3<Float>] = []
+    private var pointSources: [HitSource] = []
+    /// "Surface not found" taps in a row (tip after `AppConfig.surfaceTipAfterMisses`).
+    private var consecutiveMisses = 0
+    /// Since when no countertop surface is known while waiting for the first corner.
+    private var noCounterSince: CFTimeInterval?
     /// Placed countertop: anchor origin (first corner), local corners, viewer at "Bitti".
     private var origin: SIMD3<Float>?
     private var localPoints: [Point2] = []
@@ -132,26 +142,37 @@ final class CounterViewModel: ObservableObject {
         }
         guard let hit = acceptedHit(at: point) else { return }
         worldPoints.append(hit.position)
+        pointSources.append(hit.source)
         pointCount = worldPoints.count
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         redrawMarkers()
     }
 
-    /// Raycast + v2-b surface filter; shows the hint and returns nil when the tap is not usable.
+    /// Fallback chain (raycasts + v2-b surface filter + countertop-height fallbacks, see
+    /// `ARSessionManager.resolveTap`); shows the hint and returns nil when the tap is not usable.
     private func acceptedHit(at point: CGPoint) -> SurfaceHit? {
-        guard let hit = session.raycastHorizontal(at: point) else {
-            toast = Strings.Hint.surfaceNotFound
-            return nil
-        }
-        // v2-b: floor / seat / wrong height -> short hint, no corner.
-        // TODO(mac): on device: tap on the floor -> "zemin" hint (2 s), on the countertop -> corner;
-        // a dining table / coffee table on a device without classification -> height hint once the floor is seen.
-        if case .rejected(let rejection) = session.evaluateSurface(hit) {
-            showBriefToast(Strings.Hint.wrongSurface(rejection))
+        switch session.resolveTap(at: point) {
+        case .accepted(let hit):
+            consecutiveMisses = 0
+            return hit
+        case .rejected(let rejection):
+            // v2-b: floor / seat / wrong height -> short hint, no corner.
+            // TODO(mac): on device: tap on the floor -> "zemin" hint (2 s), on the countertop -> corner;
+            // a dining table / coffee table on a device without classification -> height hint once the floor is seen.
+            showToast(Strings.Hint.wrongSurface(rejection), seconds: AppConfig.surfaceHintDuration)
             UINotificationFeedbackGenerator().notificationOccurred(.warning)
             return nil
+        case .notFound:
+            // Only when the whole chain failed (no plane, no estimate, no known height).
+            consecutiveMisses += 1
+            if consecutiveMisses >= AppConfig.surfaceTipAfterMisses {
+                showsSurfaceTip = true
+                showToast(Strings.Hint.whiteSurfaceTip, seconds: AppConfig.surfaceTipToastDuration)
+            } else {
+                toast = Strings.Hint.surfaceNotFound
+            }
+            return nil
         }
-        return hit
     }
 
     /// Drawing: removes the last corner. Placed: back to editing the corners.
@@ -161,6 +182,7 @@ final class CounterViewModel: ObservableObject {
         case .drawing:
             guard !worldPoints.isEmpty else { return }
             worldPoints.removeLast()
+            if !pointSources.isEmpty { pointSources.removeLast() }
             pointCount = worldPoints.count
             redrawMarkers()
         case .placed:
@@ -175,11 +197,16 @@ final class CounterViewModel: ObservableObject {
         cancelSam()
         session.removeCounter()
         session.clearDrawing()
+        session.resetCounterHeight()
         worldPoints.removeAll()
+        pointSources.removeAll()
         pointCount = 0
         clearPlacement()
         phase = .drawing
         labelStore.labels = []
+        consecutiveMisses = 0
+        noCounterSince = nil
+        showsSurfaceTip = false
     }
 
     private func clearPlacement() {
@@ -246,8 +273,10 @@ final class CounterViewModel: ObservableObject {
         let settings = AppConfig.samSettings
         let viewSize = session.arView.bounds.size
         let color = theme.accentUIColor
+        // Countertop height from the fallback chain (plane / estimate / remembered / assumed height).
         let planeY = hit.position.y
         let tapWorld = hit.position
+        let source = hit.source
 
         samTask = Task { [weak self] in
             do {
@@ -277,9 +306,13 @@ final class CounterViewModel: ObservableObject {
                         alpha: AppConfig.samMaskAlpha
                     )
                 }
-                SamLog.logger.info("SAM contour \(pipelineMs) ms, total \(SamLog.ms(since: started)) ms, score \(mask.score), corners \(outcome.corners?.count ?? 0)")
+                let totalMs = SamLog.ms(since: started)
+                SamLog.logger.info("SAM contour \(pipelineMs) ms, total \(totalMs) ms, score \(mask.score), corners \(outcome.corners?.count ?? 0), source \(source.rawValue, privacy: .public)")
                 guard let self, generation == self.samGeneration else { return }
-                await self.presentSam(outcome, overlay: overlay, generation: generation)
+                self.session.diagnostics.lastSam = SamDiagnostics.summary(
+                    totalMs: totalMs, score: mask.score, outcome: outcome, source: source
+                )
+                await self.presentSam(outcome, overlay: overlay, source: source, generation: generation)
             } catch is CancellationError {
                 return
             } catch {
@@ -291,7 +324,7 @@ final class CounterViewModel: ObservableObject {
     }
 
     /// Mask for a moment, then the corners (or the manual hint).
-    private func presentSam(_ outcome: SamOutcome, overlay: UIImage?, generation: Int) async {
+    private func presentSam(_ outcome: SamOutcome, overlay: UIImage?, source: HitSource, generation: Int) async {
         if let overlay {
             samOverlay = overlay
             samState = .showingMask
@@ -300,11 +333,13 @@ final class CounterViewModel: ObservableObject {
             samOverlay = nil
         }
         guard let corners = outcome.corners, corners.count >= 3 else {
-            samFailed(reason: outcome.rejection.map { String(describing: $0) } ?? "no corners")
+            samFailed(reason: outcome.rejection.map { String(describing: $0) } ?? "no corners", recordDiagnostics: false)
             return
         }
         // Corners replace the current outline; Geri al / Sıfırla / Bitti work as for manual corners.
+        // All lie on the tapped countertop height, so they share the tap's source.
         worldPoints = corners
+        pointSources = Array(repeating: source, count: corners.count)
         pointCount = corners.count
         redrawMarkers()
         samTask = nil
@@ -313,8 +348,11 @@ final class CounterViewModel: ObservableObject {
         UINotificationFeedbackGenerator().notificationOccurred(.success)
     }
 
-    private func samFailed(reason: String) {
+    private func samFailed(reason: String, recordDiagnostics: Bool = true) {
         SamLog.logger.info("SAM rejected: \(reason, privacy: .public)")
+        if recordDiagnostics {
+            session.diagnostics.lastSam = Strings.Diagnostics.failed + ": " + reason
+        }
         samTask = nil
         samOverlay = nil
         samState = .idle
@@ -350,6 +388,10 @@ final class CounterViewModel: ObservableObject {
             outline = geometry.outline
             selectedItem = item
             measurement = CounterMeasurement(polygon: geometry.outline)
+            isMeasurementApproximate = CounterHeight.isMeasurementApproximate(
+                hasLiDAR: session.hasLiDAR,
+                sources: pointSources
+            )
             phase = .placed
             recomputePrice()
             UINotificationFeedbackGenerator().notificationOccurred(.success)
@@ -425,15 +467,25 @@ final class CounterViewModel: ObservableObject {
             item: selectedItem,
             measurement: measurement,
             estimate: estimate,
-            isApproximate: !session.hasLiDAR
+            isApproximate: isMeasurementApproximate
         )
         return message.whatsappURL(phone: theme.config.whatsappNumber)
     }
 
-    /// Short-lived toast (wrong surface hint).
-    private func showBriefToast(_ text: String) {
-        pendingToastSeconds = AppConfig.surfaceHintDuration
+    /// Toast with its own duration (wrong surface hint: short; white countertop tip: long).
+    private func showToast(_ text: String, seconds: Double) {
+        pendingToastSeconds = seconds
         toast = text
+    }
+
+    // MARK: Diagnostics
+
+    /// Long press on the top bar: hidden diagnostics on / off.
+    func toggleDiagnostics() {
+        let enabled = !session.diagnostics.isEnabled
+        session.setDiagnosticsEnabled(enabled)
+        toast = enabled ? Strings.Diagnostics.enabled : Strings.Diagnostics.disabled
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
     }
 
     /// Clears the current toast after a few seconds (restarted by `.task(id:)` when it changes).
@@ -447,10 +499,29 @@ final class CounterViewModel: ObservableObject {
 
     private func frameTick() {
         let now = CACurrentMediaTime()
+        updateSurfaceTip(now: now)
         guard now - lastLabelUpdate >= AppConfig.labelUpdateInterval else { return }
         lastLabelUpdate = now
         let labels = computeLabels()
         if labels != labelStore.labels { labelStore.labels = labels }
+    }
+
+    /// Tip when no countertop surface is known `AppConfig.surfaceTipDelay` seconds after coaching,
+    /// while waiting for the first corner.
+    private func updateSurfaceTip(now: CFTimeInterval) {
+        let waiting = phase == .drawing && pointCount == 0 && samState == .idle
+            && !session.isCoachingActive && !session.isCounterSurfaceKnown
+        guard waiting else {
+            noCounterSince = nil
+            return
+        }
+        guard let since = noCounterSince else {
+            noCounterSince = now
+            return
+        }
+        if !showsSurfaceTip, now - since >= AppConfig.surfaceTipDelay {
+            showsSurfaceTip = true
+        }
     }
 
     private func computeLabels() -> [EdgeLabel] {
