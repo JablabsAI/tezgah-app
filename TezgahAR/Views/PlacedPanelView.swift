@@ -66,6 +66,20 @@ struct PlacedPanelView<Controls: View>: View {
         .accessibilityLabel(isExpanded ? Strings.Button.collapse : Strings.Button.expand)
     }
 
+    /// "12,4 m² · 103.540 TL (yaklaşık)". Built step by step: one long `+` chain with a ternary inside
+    /// a ViewBuilder made the type checker time out (Xcode 26, device test 2026-12-19).
+    private func summaryLine(_ estimate: PriceEstimate) -> String {
+        var line: String = estimate.formattedArea
+        line += " · "
+        line += estimate.formattedTotal
+        if isApproximate {
+            line += " ("
+            line += Strings.Quote.approximate
+            line += ")"
+        }
+        return line
+    }
+
     private var collapsedRow: some View {
         HStack(spacing: 10) {
             Button {
@@ -88,8 +102,7 @@ struct PlacedPanelView<Controls: View>: View {
                             .font(.subheadline.weight(.semibold))
                             .lineLimit(1)
                         if let estimate {
-                            Text(estimate.formattedArea + " · " + estimate.formattedTotal
-                                 + (isApproximate ? " (" + Strings.Quote.approximate + ")" : ""))
+                            Text(summaryLine(estimate))
                                 .font(.caption.monospacedDigit())
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)

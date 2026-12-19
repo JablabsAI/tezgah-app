@@ -10,6 +10,12 @@ struct QuoteCardView: View {
     /// Small screens (v4): no edge list, tighter padding.
     var compact = false
 
+    /// Kept out of the ViewBuilder: long `+` chains with closures slow the type checker (Xcode 26).
+    private var edgesLine: String {
+        let parts: [String] = measurement.edgeLengths.map { TurkishFormat.meters($0) }
+        return Strings.Quote.edges + ": " + parts.joined(separator: " · ")
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline) {
@@ -52,7 +58,7 @@ struct QuoteCardView: View {
             .foregroundStyle(.secondary)
 
             if !compact {
-                Text(Strings.Quote.edges + ": " + measurement.edgeLengths.map { TurkishFormat.meters($0) }.joined(separator: " · "))
+                Text(edgesLine)
                     .font(.caption2.monospacedDigit())
                     .foregroundStyle(.secondary)
                     .lineLimit(2)
