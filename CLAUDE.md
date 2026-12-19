@@ -48,21 +48,33 @@ Tüm TODO(mac)'ler `docs/TODO_MAC.md`'de listelenir.
   köşelerine dokun". Mac'te her `git pull` sonrası `bash tools/update.sh` (xcodegen dahil); teşhis ilk satırı = commit.
 
 ## Akış
-1. Açılış: ARCoachingOverlayView (goal `.horizontalPlane`) + ipucu "Telefonu tezgahın üstünde yavaşça gezdir".
+1. Açılış: ARCoachingOverlayView (goal `.horizontalPlane`) + ipucu "Telefonu tezgahın üstünde yavaşça gezdir";
+   takip ilk kez normal olunca bir kez "Tezgahın tamamını görmek için bir adım geri çekil" (0,5x yok: ARKit dünya
+   takibi yalnız geniş açı kamera; `start()` video formatlarını Console "AR"a yazar).
 2. Sınır çizme: dokunma → dokunma zinciri `resolveTap` (existingPlaneGeometry → estimatedPlane → existingPlaneInfinite → hatırlanan tezgah yüksekliği → zemin+0,90 m; son ikisi "yaklaşık"; beyaz/desensiz tezgah için, cihaz testi 2026-12-17)  → küçük işaret + noktalar
    arası çizgi; sınırsız nokta (L/U). Butonlar "Geri al", "Sıfırla", "Bitti" (≥3 nokta).
-3. Taş giydirme ("Bitti"): noktalar ilk noktanın yüksekliğindeki yatay düzleme izdüşürülür; ear-clipping; MeshDescriptor;
-   yüzeyin **+2 mm** üstünde. Ön kenar bandı: **2 cm** dikey şerit (üst yüzden aşağı); ön kenar = dışa bakan normali
-   "Bitti" anındaki kameraya bakan kenarlar (eşik config). UV metre cinsinden: `uv = konum(xz) / doku_boyu`, ürün başına
-   `texture_size_cm` (vars. 60); bant UV'si üst yüzle sürekli. Sampler `repeat`. PhysicallyBasedMaterial,
-   roughness ~0.25, metallic 0 (cilalı taş). Mesh dünyaya sabit (ARAnchor + AnchorEntity).
+3. Taş giydirme ("Bitti", v4): noktalar köşelerin **ortanca** y'sindeki tek yatay düzleme izdüşürülür
+   (`PolygonBuilder.planeHeight`); ear-clipping; MeshDescriptor; normaller açıkça (0,1,0), üçgenler +y'den bakınca CCW
+   (RealityKit ön yüzü; `faceCulling = .back`, `AppConfig.stoneCullsBackFaces`); yüzeyin **+2 mm** üstünde.
+   UV: `TextureFrame` — u taşın en uzun kenarı boyunca, orijin taşın o eksendeki sınır kutusu köşesi, metre /
+   `texture_size_cm` (vars. 60); sampler **mirrorRepeat** (dikişsiz). Ön kenar bandı (2 cm) **varsayılan kapalı**
+   (`AppConfig.frontBandEnabled`; ileride kenar bazında). PhysicallyBasedMaterial: roughness 0.4, clearcoat 0.15,
+   specular 0.5, metallic 0; ışık RealityKit IBL (`environmentTexturing`), kamera greni varsayılan açık.
+   Mesh dünyaya sabit (ARAnchor + AnchorEntity).
 4. Taş seçimi: altta yatay kaydırmalı katalog (küçük resim + marka + ad); dokununca malzeme anında değişir, AR oturumu
    kapanmaz/yeniden başlamaz; doku önbelleği.
 5. Ölçü: alan (m²) + kenar uzunlukları (m) ekranda (kenar etiketleri ekrana izdüşür); LiDAR yoksa "yaklaşık" etiketi.
 6. Fiyat/teklif: alan × (ürün `price_per_m2` ?? BrandConfig `default_price_per_m2`), BrandConfig para birimiyle Türkçe
    biçim. "WhatsApp'tan Teklif Al" → `https://wa.me/<numara>?text=<url-encoded>`; mesaj: firma adı, taş adı + kodu,
    kenarlar, alan, tahmini fiyat, "AR ile ölçülmüştür, kesin ölçü için keşif gerekir".
-7. Fotoğraf: `arView.snapshot(saveToHDR: false)` → Fotoğraflar'a ekle (add-only izin) → paylaş menüsü.
+7. Fotoğraf = **Gerçekçi fotoğraf** (v4, Core Image 2D birleştirme, LiDAR şart değil): `captureHighResolutionFrame`
+   (yoksa currentFrame) → TezgahCore `PhotoGeometry.plan` (poligon kameranın ≥0,1 m önüne kırpılır, doku dikdörtgeni
+   taş çerçevesinde; köşesi kamera arkasına düşerse kamera hizalı çerçeve; DLT homografi) → maske = poligon ∩ (varsa)
+   aynı karede SAM bölgesi (delikler doldurulmaz: eşyalar önde; kapsama < %50 ise yok sayılır), 1,5 px yumuşatma →
+   doku 2x2 aynalı blok + CIAffineTile + CIPerspectiveTransform → ışık: `ShadingMap` (320 px luminans, maskeli
+   normalize bulanıklık, kazanç (L/ort)^0.8, büyük parlamalar eklenir) + ARKit ambient (0,75–1,15) → 0,5 px blur +
+   gren → CIBlendWithMask → portre. Sonuç ekranı: önce/sonra, Kaydet (add-only), Paylaş. Hata → eski
+   `arView.snapshot` fotoğrafı + neden.
 8. Video: ReplayKit `RPScreenRecorder` (mikrofon kapalı). Kayıtta tüm kontroller gizli, sadece küçük durdur butonu;
    `stopRecording(withOutput:)` → geçici dosya → Fotoğraflar → paylaş menüsü. Arka plana geçince güvenle durur.
 
@@ -79,6 +91,9 @@ Tüm TODO(mac)'ler `docs/TODO_MAC.md`'de listelenir.
 ## Arayüz
 Türkçe, sade, premium: kamera tam ekran, kontroller yarı saydam (material blur) paneller, büyük dokunma alanları
 (≥44pt), BrandConfig ana rengi vurgu rengi. Metinler tek yerde (`Strings.swift`).
+"Odak" düzeni (v4): ekranın ≥%65'i kamera. Güvenli alan yüksekliği < `AppConfig.compactLayoutMaxHeight` (830 pt) →
+kompakt (ince üst çubuk, tek satır simge düğmeler, küçük katalog, teşhis 9 pt / 14 satır). "Bitti" sonrası alt panel
+çekmece (`PlacedPanelView`): aşağı kaydır/tutamak → tek satır (taş, alan · fiyat, foto, WhatsApp).
 
 ## Kurallar
 - `../tezgah-app` ve Android projesine yazma. C diskinde büyük dosya yok.

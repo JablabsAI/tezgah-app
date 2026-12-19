@@ -6,6 +6,10 @@
 > Derleme 3bcc352 ile geçtiği için aşağıdaki "Derleme" maddeleri büyük olasılıkla tamam: Xcode uyarılarına bakıp
 > silin. Yeni derleme maddeleri: `existingPlaneInfinite`, `ARView.ray(through:)`, `ARView.DebugOptions`.
 
+> **v4 turu (2026-12-19, cihaz testi 2 sonrası):** taş düz/dikişsiz (ortanca düzlem, en uzun kenara hizalı UV,
+> mirrorRepeat), kenar bandı kapalı, back-face culling açık, gerçekçi fotoğraf (Core Image), kompakt "odak" ekranı.
+> Yeni maddeler aşağıda "(v4)" ile işaretli. `swift test`: yeni `PhotoGeometryTests`, `ShadingMapTests`, PolygonBuilder +5.
+
 > **QA düzeltme turu (2026-12-19, docs/QA_REPORT.md):** önce `bash tools/update.sh` (git pull + modeller + xcodegen),
 > `Config/Local.xcconfig` (Team ID) → Run → teşhis modunun ilk satırı `sürüm <commit>` = `git rev-parse --short HEAD`.
 > Yeni maddeler: git commit derleme fazı (`project.yml:74`), zemin bilinmezken kamera bandı (`AppConfig.swift:49`),
@@ -19,16 +23,15 @@ Doğrulanınca maddeyi buradan ve koddan silin. Güncel liste: `python -I tools/
 
 | Dosya:satır | Ne doğrulanmalı | Hata çıkarsa |
 |---|---|---|
-| `TezgahAR/AR/ARSessionManager.swift:103` | `scene.subscribe(...)` dönüşü `Cancellable?` (Combine) tipine atanıyor mu | Tipi `Combine.Cancellable?` yap |
-| `TezgahAR/AR/CounterMeshFactory.swift:27` | `MaterialParameters.Texture(texture, sampler:)` ve `MaterialParameters.Texture.Sampler(MTLSamplerDescriptor)` imzaları | Sampler'sız `MaterialParameters.Texture(texture)` ile derle; tekrar (repeat) davranışını cihazda kontrol et |
-| `TezgahAR/AR/CounterMeshFactory.swift:36` | `Roughness(floatLiteral:)` / `Metallic(floatLiteral:)` Float değişkeni kabul ediyor mu | `.init(scale: AppConfig.stoneRoughness)` / `.init(scale: 0)` |
+| `TezgahAR/AR/ARSessionManager.swift:118` | `scene.subscribe(...)` dönüşü `Cancellable?` (Combine) tipine atanıyor mu | Tipi `Combine.Cancellable?` yap |
+| `TezgahAR/AR/CounterMeshFactory.swift:38` | (v4) `PhysicallyBasedMaterial.Clearcoat(floatLiteral:)` / `ClearcoatRoughness(floatLiteral:)` / `Specular(floatLiteral:)` derleniyor (Roughness/Metallic gibi; sampler ve Roughness 3bcc352'de derlendi) | `.init(scale: AppConfig.stoneClearcoat)` vb.; olmazsa üç satırı sil (taş yine görünür) |
 | `TezgahAR/Catalog/CatalogStore.swift:70` | `TextureResource.load(contentsOf:)` iOS 18 SDK'da deprecation uyarısı (hata değil); JPEG sRGB renk olarak mı yükleniyor | Uyarı kabul. Renkler soluk/koyu görünürse `load(contentsOf:withName:options: .init(semantic: .color))` |
 | `TezgahAR/Views/ARContainerView.swift:35` | `@MainActor` Coordinator, `makeCoordinator()` içinde sorunsuz oluşuyor mu (Xcode 16+ SDK'da UIViewRepresentable @MainActor) | Eski Xcode'da hata verirse `@MainActor`'ı kaldır |
 | `TezgahAR/AR/SurfaceClassification.swift:10` | (v2-b) `ARPlaneAnchor.Classification` iOS 17 şekli: `.none(Status)` + Status `.notAvailable/.undetermined/.unknown`, `.wall/.floor/.ceiling/.table/.seat/.window/.door` | Case adı farklıysa SDK'daki adla değiştir; "`@unknown default` will never be executed" uyarısı çıkarsa o satırları sil |
 | `TezgahAR/ML/SamSegmenter.swift:295` | (v3) `MLMultiArray.withUnsafeBytes(_:)` (iOS 15.4+) closure tek `UnsafeRawBufferPointer` alıyor mu | `array.dataPointer` ile aynı okuma (strides aynı) |
-| `TezgahAR/AR/ARSessionManager.swift:305` | (düzeltme 1) `ARRaycastQuery.Target.existingPlaneInfinite` + `alignment: .horizontal` ile `arView.raycast(from:allowing:alignment:)` derleniyor (iOS 13+) | Yoksa o satırı listeden çıkar (zincir hatırlanan yüksekliğe geçer) |
-| `TezgahAR/AR/ARSessionManager.swift:369` | (düzeltme 1) `ARView.ray(through:)` dönüşü `(origin: SIMD3<Float>, direction: SIMD3<Float>)?` (dünya uzayı) | İmza farklıysa `ray.0` / `ray.1` ya da `arView.session.currentFrame` + `PinholeCamera` ile ışın kur |
-| `TezgahAR/AR/ARSessionManager.swift:266` | (düzeltme 1) `ARView.DebugOptions` `.showFeaturePoints / .showAnchorGeometry / .showAnchorOrigins / .showSceneUnderstanding` adları | Olmayan seçeneği çıkar |
+| `TezgahAR/AR/ARSessionManager.swift:327` | (düzeltme 1) `ARRaycastQuery.Target.existingPlaneInfinite` + `alignment: .horizontal` ile `arView.raycast(from:allowing:alignment:)` derleniyor (iOS 13+) | Yoksa o satırı listeden çıkar (zincir hatırlanan yüksekliğe geçer) |
+| `TezgahAR/AR/ARSessionManager.swift:391` | (düzeltme 1) `ARView.ray(through:)` dönüşü `(origin: SIMD3<Float>, direction: SIMD3<Float>)?` (dünya uzayı) | İmza farklıysa `ray.0` / `ray.1` ya da `arView.session.currentFrame` + `PinholeCamera` ile ışın kur |
+| `TezgahAR/AR/ARSessionManager.swift:288` | (düzeltme 1) `ARView.DebugOptions` `.showFeaturePoints / .showAnchorGeometry / .showAnchorOrigins / .showSceneUnderstanding` adları | Olmayan seçeneği çıkar |
 | `TezgahAR/Capture/PhotoSaver.swift:25` | `performChanges` kapanışında UIImage yakalama — Sendable uyarısı (Swift 5 modunda sadece uyarı) | Uyarı kabul |
 
 ## Proje / bundle (`xcodegen` sonrası)
@@ -48,24 +51,38 @@ Doğrulanınca maddeyi buradan ve koddan silin. Güncel liste: `python -I tools/
 
 | Dosya:satır | Ne doğrulanmalı | Sorun varsa |
 |---|---|---|
-| `TezgahAR/AR/CounterMeshFactory.swift:17` | Taş yüzeyi üstten görünüyor mu (üçgen yönü / backface culling); ön kenar bandı dışarıdan görünüyor mu | `TezgahCore/PolygonBuilder.swift` `MeshData.appendTriangle` içinde `>= 0` koşulunu `< 0` yap (yön ters çevrilir); testlerdeki `assertFacesMatchNormals` beklentisini de çevir |
-| `TezgahAR/AR/ARSessionManager.swift:630` | Fotoğraf: `arView.snapshot` taşı içeriyor mu, siyah/ayna değil mi | — |
+| `TezgahAR/Support/AppConfig.swift:160` | (v4) `faceCulling = .back` ile taş üstten görünüyor (üçgenler +y'den CCW = RealityKit ön yüzü) | Görünmüyorsa `stoneCullsBackFaces = false` (eski iki yüzlü çizim) ve rapora yaz (sarım kuralı ters) |
+| `TezgahAR/AR/CounterMeshFactory.swift:53` | (v4) 60 cm'den büyük taşta (ör. Calisco Urban Grey) düz açık/koyu dikiş çizgisi ve köşegen "basamak/dağ" kırığı YOK; doku taş kenarına paralel; ışık tüm yüzeyde tek düze (iki üçgen farklı parlaklıkta değil) | Dikiş hâlâ varsa sampler `.mirrorRepeat` uygulanmıyor olabilir (Sampler init); kırık sürerse teşhis videosu |
+| `TezgahAR/AR/ARSessionManager.swift:195` | (v4) Console "AR": her "video format" satırı `AVCaptureDeviceTypeBuiltInWideAngleCamera` (dünya takibinde ultra geniş/0,5x yok) | Ultra geniş format görünürse rapora yaz (ileride seçilebilir) |
+| `TezgahAR/AR/ARSessionManager.swift:567` | (v4) `captureHighResolutionFrame` oturumun video formatını değiştirmeden çalışıyor; Console "Photo": `frame WxH highRes=true` ve 1920x1440'tan büyük | Hata verirse currentFrame kullanılır (sorun değil); `AppConfig.realisticPhotoHighResolution = false` |
+| `TezgahAR/Capture/RealisticPhotoRenderer.swift:256` | (v4) Işık haritası ters değil: tezgaha koyu gölge / parlak pencere yansıması düşür, gerçekçi fotoğrafta taşta aynı yerde | Ters ise `mapImage`'da satırları ters çevir (ya da `CIImage(bitmapData:)` sonrası `.oriented(.downMirrored)`) |
+| `TezgahAR/Capture/RealisticPhotoRenderer.swift:336` | (v4) Gerçekçi fotoğrafta taş çizilen tezgahın tam üstünde (kaymış/aynalı/bükülmüş değil), canlı AR'daki taşla aynı yer; dik (portre) görüntü; önce/sonra kaydırıcı hizalı | Ters/bükük ise CIPerspectiveTransform köşe eşlemesi (üst/alt çiftlerini değiştir); kaymışsa intrinsics ölçeği (`makeSamCapture`) |
+| `TezgahAR/Support/AppConfig.swift:190` | (v4) Gerçekçi fotoğraf ışık aktarımı (gölge derinliği, parlama, gren, keskinlik) koyu ve açık taşta doğal; işlem süresi (Console "Photo": `realistic photo … ms`) < ~2 sn | `shadingSettings` (exponent, min/maxGain, highlight*), `photoGrain`, `photoStoneBlur`, `photoMaskFeather` |
+| `TezgahAR/AR/ARSessionManager.swift:692` | Fotoğraf: `arView.snapshot` taşı içeriyor mu, siyah/ayna değil mi | — |
 | `TezgahAR/Capture/RecordingManager.swift:36` | `stopRecording(withOutput:)` `.mp4` uzantısıyla oynatılabilir dosya yazıyor mu; Fotoğraflar'a ekleniyor mu | Uzantıyı `.mov` yap |
-| `TezgahAR/AR/ARSessionManager.swift:127` | (v2-a) LiDAR'lı cihazda tezgahtaki eşyalar (kupa, şişe) taşın önünde mi; fotoğraf ve videoda da aynı occlusion var mı | Fotoğrafta yoksa `snapshot` yerine ekran görüntüsü yolu düşünülür (rapora yaz) |
-| `TezgahAR/AR/ARSessionManager.swift:169` | (v2-a) El taşın önünde mi (people occlusion); LiDAR'lı cihazda oturum "unsupported configuration" hatası vermiyor mu (sceneDepth + personSegmentationWithDepth) | Hata verirse `AppConfig.occlusionEnabled` yolunda `.personSegmentationWithDepth`'i LiDAR'da ekleme |
+| `TezgahAR/AR/ARSessionManager.swift:142` | (v2-a) LiDAR'lı cihazda tezgahtaki eşyalar (kupa, şişe) taşın önünde mi; fotoğraf ve videoda da aynı occlusion var mı | Fotoğrafta yoksa `snapshot` yerine ekran görüntüsü yolu düşünülür (rapora yaz) |
+| `TezgahAR/AR/ARSessionManager.swift:184` | (v2-a) El taşın önünde mi (people occlusion); LiDAR'lı cihazda oturum "unsupported configuration" hatası vermiyor mu (sceneDepth + personSegmentationWithDepth) | Hata verirse `AppConfig.occlusionEnabled` yolunda `.personSegmentationWithDepth`'i LiDAR'da ekleme |
 | `TezgahAR/Support/AppConfig.swift:21` | (v2-a) `occlusionSurfaceOffset` 8 mm: taşta delik/titreme (LiDAR mesh'i ile z-fighting) yok mu, yüzeyle taş arasında göze batan boşluk yok mu; çizim çizgileri görünüyor mu | Delik varsa 10-12 mm'ye çıkar; boşluk göze batıyorsa 5 mm dene |
 | `TezgahAR/AR/SurfaceClassification.swift:92` | (v2-b) LiDAR mesh oylaması tezgahta `.table`, zeminde `.floor` mu (geçici `print` ile bak); büyük mesh'te dokunma gecikmesi var mı | Yavaşsa uzak mesh anchor'larını atla; yanlış sonuçta `meshClassMinShare`'i yükselt ya da `isMeshClassificationActive`'i kapat |
-| `TezgahAR/Flow/CounterViewModel.swift:166` | (v2-b) Zemine dokununca 2 sn "Bu zemin gibi görünüyor..." ipucu ve köşe konmuyor; tezgaha dokununca köşe konuyor; sınıflandırmasız cihazda yemek/sehpa masası zemin görüldükten sonra yükseklik ipucu veriyor; `.table` plane bulununca ilk ipucu "Tezgah bulundu, köşelerine dokun" | Tezgah yanlışlıkla reddediliyorsa `AppConfig.surfaceFilterEnabled = false` (hızlı çıkış) ya da yükseklik aralığını genişlet |
+| `TezgahAR/Flow/CounterViewModel.swift:174` | (v2-b) Zemine dokununca 2 sn "Bu zemin gibi görünüyor..." ipucu ve köşe konmuyor; tezgaha dokununca köşe konuyor; sınıflandırmasız cihazda yemek/sehpa masası zemin görüldükten sonra yükseklik ipucu veriyor; `.table` plane bulununca ilk ipucu "Tezgah bulundu, köşelerine dokun" | Tezgah yanlışlıkla reddediliyorsa `AppConfig.surfaceFilterEnabled = false` (hızlı çıkış) ya da yükseklik aralığını genişlet |
 | `TezgahAR/ML/SamSegmenter.swift:188` | (v3) SAM girişi (1024x1024 BGRA) dik, aynalanmamış, renkler doğal mı (debug'da `buffer` Quick Look) | Yanlış yönse `orientation(forTurns:)` eşlemesini düzelt |
 | `TezgahAR/ML/SamSegmenter.swift:233` | (v3) Prompt encoder Float32 `points`/`labels` kabul ediyor mu (model FLOAT16 tanımlı) | `MLMultiArray(..., dataType: .float16)` |
-| `TezgahAR/AR/ARSessionManager.swift:494` | (v3) "Tek dokunuşla seç" → tezgaha dokun → 1 sn görünen maske tezgahın tam üstünde mi (dönmüş/aynalı değil) | `displayTransform` yorumu farklı: `SamFrameGeometry` (TezgahCore) eşlemesini kontrol et; `turns` dikeyde 1 olmalı |
-| `TezgahAR/AR/ARSessionManager.swift:512` | (v3) Önerilen köşeler gerçek tezgah köşelerinde mi (kaymış/aynalı değil); Geri al/Sıfırla/Bitti normal çalışıyor mu | Aynalıysa `PinholeCamera.rayDirection` işaretleri |
-| `TezgahAR/Support/AppConfig.swift:109` | (v3) `samMinScore` 0.6 ve diğer SAM eşikleri gerçek mutfaklarda makul mü (Console: "SAM decode ... scores", "SAM rejected: ...", süreler ms) | Eşikleri AppConfig'te ayarla |
-| `TezgahAR/Support/AppConfig.swift:49` | (QA-1/2/3) Zemin görülmeden (teşhis: `zemin y: - (yok: …)`) beyaz tezgaha dokun: köşe tezgah kenarında (zeminde değil), adım `ok cameraBand` / `assumedHeight` / `cameraHeight`; zemine dokununca köşe yok ("zemin gibi" ya da kitap ipucu); dokunuş satırında `kamera altı=` tezgah için 0,15–0,90 arası; yemek masası/sehpa tezgah yüksekliği sayılmıyor; kamera üstündeki plane'ler (üst dolap altı) sayılmıyor (`+N kamera üstü`) | Gerçek tezgah reddediliyorsa `counterBelowCameraMin/Max`'ı genişlet; köşeler aşağıda/yukarıdaysa `assumedCameraAboveCounter` (0,45) |
-| `TezgahAR/Support/AppConfig.swift:66` | (düzeltme 1) Beyaz tezgah, LiDAR'sız: dokunuşlar köşe veriyor; teşhis modunda "dokunuş" satırı hangi adımın kabul ettiğini gösteriyor (`infinitePlane` / `rememberedHeight` / `assumedHeight`); köşe noktaları tezgah kenarında (yükseklik doğru); ölçü kartında "yaklaşık" | Köşeler havada/çok aşağıda: teşhisteki zemin y / tezgah y'ye bak; `assumedCounterHeight` (0,90) ya da `fallbackMaxDistance` (4 m) ayarla. Zemine dokunuş da köşe veriyorsa `observedRejectionStopsChain` davranışı kontrol |
-| `TezgahAR/Views/ARScreen.swift:53` | Kayıt sırasında uygulama arka plana alınınca video yine kaydediliyor mu | ReplayKit kendisi durduruyorsa: hata mesajı (toast) görünür; kabul ya da `RPScreenRecorderDelegate` ile ele al |
+| `TezgahAR/AR/ARSessionManager.swift:521` | (v3) "Tek dokunuşla seç" → tezgaha dokun → 1 sn görünen maske tezgahın tam üstünde mi (dönmüş/aynalı değil) | `displayTransform` yorumu farklı: `SamFrameGeometry` (TezgahCore) eşlemesini kontrol et; `turns` dikeyde 1 olmalı |
+| `TezgahAR/AR/ARSessionManager.swift:539` | (v3) Önerilen köşeler gerçek tezgah köşelerinde mi (kaymış/aynalı değil); Geri al/Sıfırla/Bitti normal çalışıyor mu | Aynalıysa `PinholeCamera.rayDirection` işaretleri |
+| `TezgahAR/Support/AppConfig.swift:113` | (v3) `samMinScore` 0.6 ve diğer SAM eşikleri gerçek mutfaklarda makul mü (Console: "SAM decode ... scores", "SAM rejected: ...", süreler ms) | Eşikleri AppConfig'te ayarla |
+| `TezgahAR/Support/AppConfig.swift:53` | (QA-1/2/3) Zemin görülmeden (teşhis: `zemin y: - (yok: …)`) beyaz tezgaha dokun: köşe tezgah kenarında (zeminde değil), adım `ok cameraBand` / `assumedHeight` / `cameraHeight`; zemine dokununca köşe yok ("zemin gibi" ya da kitap ipucu); dokunuş satırında `kamera altı=` tezgah için 0,15–0,90 arası; yemek masası/sehpa tezgah yüksekliği sayılmıyor; kamera üstündeki plane'ler (üst dolap altı) sayılmıyor (`+N kamera üstü`) | Gerçek tezgah reddediliyorsa `counterBelowCameraMin/Max`'ı genişlet; köşeler aşağıda/yukarıdaysa `assumedCameraAboveCounter` (0,45) |
+| `TezgahAR/Support/AppConfig.swift:70` | (düzeltme 1) Beyaz tezgah, LiDAR'sız: dokunuşlar köşe veriyor; teşhis modunda "dokunuş" satırı hangi adımın kabul ettiğini gösteriyor (`infinitePlane` / `rememberedHeight` / `assumedHeight`); köşe noktaları tezgah kenarında (yükseklik doğru); ölçü kartında "yaklaşık" | Köşeler havada/çok aşağıda: teşhisteki zemin y / tezgah y'ye bak; `assumedCounterHeight` (0,90) ya da `fallbackMaxDistance` (4 m) ayarla. Zemine dokunuş da köşe veriyorsa `observedRejectionStopsChain` davranışı kontrol |
+| `TezgahAR/Views/ARScreen.swift:74` | Kayıt sırasında uygulama arka plana alınınca video yine kaydediliyor mu | ReplayKit kendisi durduruyorsa: hata mesajı (toast) görünür; kabul ya da `RPScreenRecorderDelegate` ile ele al |
 
 ## Ayrıca elle kontrol (kodda işaret yok)
+
+- (v4) iPhone 11: köşe işaretlerken yalnız ince üst çubuk + tek satır düğme (Seç / Geri al / Sıfırla / Bitti); "Bitti"
+  sonrası çekmece aşağı kaydırınca tek satıra iniyor, yukarı kaydırınca / dokununca açılıyor; ekranın çoğu kamera.
+- (v4) Coaching bitince bir kez "Tezgahın tamamını görmek için bir adım geri çekil" (4 sn).
+- (v4) "Fotoğraf" → "Gerçekçi fotoğraf hazırlanıyor…" → tam ekran önce/sonra; Kaydet (izin sorusu add-only), Paylaş
+  (WhatsApp listede); Kapat. Modeller varsa tezgahtaki kupa/şişe taşın önünde kalıyor. Tezgahı kadraj dışına alıp
+  Fotoğraf: eski ekran fotoğrafı + "tezgahı kadraja al" mesajı.
+- (v4) Teşhis modu küçük ekranda 9 pt / en çok 14 satır.
 
 - (düzeltme 1) Üst rozete (logo + ipucu) 2 sn basınca "Teşhis modu açık": sarı özellik noktaları, plane çerçeveleri,
   üstte 12 pt monospaced metin (LiDAR, sınıflandırma, takip, yatay plane listesi, zemin y, tezgah y, son dokunuş, SAM).

@@ -8,6 +8,8 @@ struct CatalogStripView: View {
     let thumbnails: [String: UIImage]
     let selectedID: String?
     let accent: Color
+    /// Small screens (v4): smaller cells, lower strip.
+    var compact = false
     let onSelect: (CatalogItem) -> Void
 
     var body: some View {
@@ -22,7 +24,8 @@ struct CatalogStripView: View {
                                 item: item,
                                 thumbnail: thumbnails[item.id],
                                 isSelected: item.id == selectedID,
-                                accent: accent
+                                accent: accent,
+                                compact: compact
                             )
                         }
                         .buttonStyle(.plain)
@@ -30,13 +33,13 @@ struct CatalogStripView: View {
                     }
                 }
                 .padding(.horizontal, 10)
-                .padding(.vertical, 8)
+                .padding(.vertical, compact ? 6 : 8)
             }
             .onAppear {
                 if let selectedID { proxy.scrollTo(selectedID, anchor: .center) }
             }
         }
-        .frame(height: 124)
+        .frame(height: compact ? 92 : 124)
         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
     }
 }
@@ -46,6 +49,7 @@ private struct StoneCell: View {
     let thumbnail: UIImage?
     let isSelected: Bool
     let accent: Color
+    let compact: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
@@ -58,22 +62,24 @@ private struct StoneCell: View {
                     Color.gray.opacity(0.3)
                 }
             }
-            .frame(width: 72, height: 60)
+            .frame(width: compact ? 60 : 72, height: compact ? 44 : 60)
             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .stroke(isSelected ? accent : Color.white.opacity(0.15), lineWidth: isSelected ? 3 : 1)
             )
-            Text(item.brand)
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
+            if !compact {
+                Text(item.brand)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
             Text(item.name)
                 .font(.caption.weight(isSelected ? .semibold : .regular))
                 .foregroundStyle(.primary)
                 .lineLimit(1)
         }
-        .frame(width: 76)
+        .frame(width: compact ? 64 : 76)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(isSelected ? .isSelected : [])

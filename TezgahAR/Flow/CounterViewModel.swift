@@ -65,6 +65,10 @@ final class CounterViewModel: ObservableObject {
     @Published private(set) var showsSurfaceTip = false
     /// Measurement label "yaklaşık": no LiDAR, or a corner came from a height fallback. Set at "Bitti".
     @Published private(set) var isMeasurementApproximate = true
+    /// Realistic photo result (v4): presented full screen (before / after, save, share).
+    @Published var realisticPhoto: RealisticPhoto?
+    /// The realistic photo is being made (progress overlay).
+    @Published private(set) var isPreparingPhoto = false
 
     let session: ARSessionManager
     let catalog: CatalogStore
@@ -86,6 +90,10 @@ final class CounterViewModel: ObservableObject {
     private var localPoints: [Point2] = []
     private var viewer: Point2?
     private var outline: [Point2] = []
+    /// Texture placement of the placed stone (shared with the realistic photo).
+    private var textureFrame: TextureFrame = .identity
+    /// "Step back" tip shown once after coaching (v4).
+    private var didShowStepBackTip = false
     private var lastLabelUpdate: CFTimeInterval = 0
     private var toastSeconds: Double = AppConfig.toastDuration
     private var pendingToastSeconds: Double?
@@ -221,6 +229,7 @@ final class CounterViewModel: ObservableObject {
         localPoints = []
         viewer = nil
         outline = []
+        textureFrame = .identity
         measurement = nil
         estimate = nil
     }
@@ -370,10 +379,13 @@ final class CounterViewModel: ObservableObject {
 
     // MARK: Place the stone
 
-    /// "Bitti": project corners onto the horizontal plane at the first corner's height,
-    /// triangulate, build the mesh and anchor it to the world.
+    /// "Bitti": project the corners onto ONE horizontal plane at the corners' median height (corners
+    /// from different sources can differ by a few cm; the stone must stay flat), triangulate, build the
+    /// mesh and anchor it to the world.
     func finish() {
-        guard phase == .drawing, samState == .idle, worldPoints.count >= 3, let first = worldPoints.first else { return }
+        guard phase == .drawing, samState == .idle, worldPoints.count >= 3, let firstCorner = worldPoints.first,
+              let planeY = PolygonBuilder.planeHeight(worldPoints.map { $0.y }) else { return }
+        let first = SIMD3<Float>(firstCorner.x, planeY, firstCorner.z)
         let local = PolygonBuilder.projectToHorizontalPlane(worldPoints, origin: first)
         let camera = session.cameraPosition
         let viewerPoint = Point2(camera.x - first.x, camera.z - first.z)
@@ -394,6 +406,7 @@ final class CounterViewModel: ObservableObject {
             localPoints = local
             viewer = viewerPoint
             outline = geometry.outline
+            textureFrame = geometry.textureFrame
             selectedItem = item
             measurement = CounterMeasurement(polygon: geometry.outline)
             isMeasurementApproximate = CounterHeight.isMeasurementApproximate(
@@ -448,7 +461,8 @@ final class CounterViewModel: ObservableObject {
         CounterGeometryOptions(
             textureSizeMeters: item?.textureSizeMeters ?? Float(CatalogItem.defaultTextureSizeCm / 100),
             topOffset: session.surfaceOffset,
-            bandHeight: AppConfig.frontBandHeight,
+            // v4: band off by default (looked like a slab on top). TODO later: per-edge band, free edges only.
+            bandHeight: AppConfig.frontBandEnabled ? AppConfig.frontBandHeight : 0,
             frontEdgeMinCos: AppConfig.frontEdgeMinCos
         )
     }
@@ -510,10 +524,20 @@ final class CounterViewModel: ObservableObject {
     private func frameTick() {
         let now = CACurrentMediaTime()
         updateSurfaceTip(now: now)
+        showStepBackTipIfNeeded()
         guard now - lastLabelUpdate >= AppConfig.labelUpdateInterval else { return }
         lastLabelUpdate = now
         let labels = computeLabels()
         if labels != labelStore.labels { labelStore.labels = labels }
+    }
+
+    /// Once, when tracking first runs without coaching: AR has no 0.5x (world tracking uses the wide
+    /// camera only), so stepping back is the way to fit the whole countertop.
+    private func showStepBackTipIfNeeded() {
+        guard !didShowStepBackTip, !session.isCoachingActive, session.isTrackingNormal, phase == .drawing,
+              !recorder.isRecording else { return }
+        didShowStepBackTip = true
+        showToast(Strings.Hint.stepBack, seconds: AppConfig.stepBackTipDuration)
     }
 
     /// Tip when no countertop surface is known `AppConfig.surfaceTipDelay` seconds after coaching,
@@ -574,23 +598,180 @@ final class CounterViewModel: ObservableObject {
 
     // MARK: Photo / video
 
+    /// "Fotoğraf": realistic photo (v4) when possible, else the screen photo (snapshot) as before.
     func takePhoto() async {
         guard !isBusy else { return }
         isBusy = true
         defer { isBusy = false }
+        var fallbackNote: String?
+        if AppConfig.realisticPhotoEnabled, phase == .placed {
+            isPreparingPhoto = true
+            let outcome = await makeRealisticPhoto()
+            isPreparingPhoto = false
+            switch outcome {
+            case .success(let photo):
+                realisticPhoto = photo
+                UINotificationFeedbackGenerator().notificationOccurred(.success)
+                return
+            case .failure(let failure):
+                PhotoLog.logger.error("realistic photo failed: \(String(describing: failure), privacy: .public)")
+                fallbackNote = Strings.Capture.realisticFallback(failure.planError)
+            }
+        }
+        await saveSnapshot(note: fallbackNote)
+    }
+
+    /// Old photo path (kept as the fallback): rendered AR view -> Photos -> share sheet.
+    private func saveSnapshot(note: String?) async {
         guard let image = await session.snapshot() else {
             toast = Strings.Capture.photoFailed
             return
         }
         do {
             try await PhotoSaver.save(image: image)
-            toast = Strings.Capture.photoSaved
+            toast = note ?? Strings.Capture.photoSaved
         } catch PhotoSaver.SaveError.notAuthorized {
             toast = Strings.Permission.photosDenied
         } catch {
             toast = Strings.Capture.saveFailed
         }
         shareItem = ShareItem(items: [image])
+    }
+
+    /// Result screen "Kaydet": add-only Photos; returns the message to show there.
+    func saveToPhotos(_ image: UIImage) async -> String {
+        do {
+            try await PhotoSaver.save(image: image)
+            UINotificationFeedbackGenerator().notificationOccurred(.success)
+            return Strings.Capture.photoSaved
+        } catch PhotoSaver.SaveError.notAuthorized {
+            return Strings.Permission.photosDenied
+        } catch {
+            return Strings.Capture.saveFailed
+        }
+    }
+
+    // MARK: Realistic photo (v4)
+
+    enum PhotoFailure: Error, CustomStringConvertible {
+        case noStone
+        case noFrame
+        case plan(PhotoPlanError)
+        case render(Error)
+
+        var planError: PhotoPlanError? {
+            if case .plan(let error) = self { return error }
+            return nil
+        }
+
+        var description: String {
+            switch self {
+            case .noStone: return "no stone / texture"
+            case .noFrame: return "no camera frame"
+            case .plan(let error): return "plan: \(error)"
+            case .render(let error): return "render: \(error)"
+            }
+        }
+    }
+
+    /// Frame -> plan (TezgahCore) -> optional SAM mask on the same frame -> Core Image composite
+    /// in the background.
+    private func makeRealisticPhoto() async -> Result<RealisticPhoto, PhotoFailure> {
+        guard let origin, let item = selectedItem, let url = catalog.textureURL(for: item), outline.count >= 3 else {
+            return .failure(.noStone)
+        }
+        guard let capture = await session.capturePhotoFrame() else { return .failure(.noFrame) }
+        PhotoLog.logger.info("frame \(capture.width)x\(capture.height) highRes=\(capture.isHighResolution)")
+        let plan: PhotoPlan
+        do {
+            plan = try PhotoGeometry.plan(
+                outline: outline,
+                stoneFrame: textureFrame,
+                origin: origin,
+                camera: capture.camera,
+                imageWidth: Float(capture.width),
+                imageHeight: Float(capture.height),
+                near: AppConfig.photoNearClip,
+                padding: AppConfig.photoTexturePadding
+            )
+        } catch let error as PhotoPlanError {
+            return .failure(.plan(error))
+        } catch {
+            return .failure(.plan(.degenerate))
+        }
+
+        var region: BinaryMask?
+        if AppConfig.photoUsesSam, isSamUsable, let segmenter, let inner = plan.interiorPixel {
+            region = await photoSamRegion(segmenter: segmenter, capture: capture, plan: plan, prompt: inner)
+        }
+        let maskToImage = Affine2D.scale(
+            Float(SamCoords.modelSize) / Float(SamCoords.maskSize),
+            Float(SamCoords.modelSize) / Float(SamCoords.maskSize)
+        ).then(capture.geometry.modelToImage)
+
+        var exposure: Float = 1
+        if AppConfig.photoUsesLightEstimate, let ambient = capture.ambientIntensity, ambient > 0 {
+            exposure = min(max(ambient / 1000, AppConfig.photoExposureMin), AppConfig.photoExposureMax)
+        }
+        let input = RealisticPhotoInput(
+            pixelBuffer: capture.pixelBuffer,
+            width: capture.width,
+            height: capture.height,
+            turns: capture.geometry.turns,
+            plan: plan,
+            textureURL: url,
+            textureSizeMeters: item.textureSizeMeters,
+            samRegion: region,
+            maskToImage: region == nil ? nil : maskToImage,
+            exposure: exposure
+        )
+        do {
+            let photo = try await Task.detached(priority: .userInitiated) {
+                try RealisticPhotoRenderer.render(input)
+            }.value
+            return .success(photo)
+        } catch {
+            return .failure(.render(error))
+        }
+    }
+
+    /// One-tap model on the photo frame, prompted inside the countertop. The region keeps the holes of
+    /// things standing on the counter (they stay in front of the stone); dropped when it covers too
+    /// little of the countertop (it selected something else) or scores low.
+    private func photoSamRegion(
+        segmenter: SamSegmenter,
+        capture: PhotoCapture,
+        plan: PhotoPlan,
+        prompt: Point2
+    ) async -> BinaryMask? {
+        let geometry = capture.geometry
+        do {
+            let input = try segmenter.makeModelInput(from: capture.pixelBuffer, turns: geometry.turns)
+            let mask = try await segmenter.segment(input: input, modelPoint: geometry.imageToModel.apply(prompt))
+            guard mask.score >= AppConfig.samMinScore else {
+                PhotoLog.logger.info("photo SAM skipped: score \(mask.score)")
+                return nil
+            }
+            let n = SamCoords.maskSize
+            guard let region = PhotoGeometry.objectAwareRegion(
+                logits: mask.logits,
+                width: n,
+                height: n,
+                prompt: geometry.imageToMask(prompt),
+                threshold: AppConfig.samMaskThreshold,
+                searchRadius: AppConfig.samTapSearchRadius
+            ) else { return nil }
+            let polygonInMask = plan.imagePolygon.map { geometry.imageToMask($0) }
+            let coverage = PhotoGeometry.coverage(of: region, inside: polygonInMask) ?? 0
+            guard coverage >= AppConfig.photoSamMinCoverage else {
+                PhotoLog.logger.info("photo SAM skipped: coverage \(coverage)")
+                return nil
+            }
+            return region
+        } catch {
+            PhotoLog.logger.info("photo SAM failed: \(String(describing: error), privacy: .public)")
+            return nil
+        }
     }
 
     func startRecording() async {

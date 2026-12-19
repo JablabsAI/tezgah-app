@@ -178,15 +178,23 @@ python -I tools/make_brand_placeholders.py     # logo, AppIcon ve AccentColor ye
 
 ## Kullanım akışı
 
-1. Açılışta AR rehberi: telefonu tezgahın üstünde yavaşça gezdirin.
+1. Açılışta AR rehberi: telefonu tezgahın üstünde yavaşça gezdirin. Ardından bir kez "Tezgahın tamamını görmek için
+   bir adım geri çekil" ipucu çıkar (AR'da 0,5x yok: ARKit dünya takibi yalnız geniş açı kamerayı kullanır).
 2. Tezgahın köşelerine sırayla dokunun (L / U şekiller dahil, sınırsız nokta). "Geri al", "Sıfırla", "Bitti" (≥3 nokta).
    Ya da (modeller varsa) **"Tek dokunuşla seç"** → tezgahın üstüne bir kez dokunun: tezgah algılanır, maske kısa
    süre görünür, köşeler önerilir (düzenlenebilir; sonra "Bitti"). Algılanamazsa köşeleri elle işaretleyin.
-3. "Bitti": taş yüzeye oturur (+2 mm), ön kenarlarda 2 cm'lik kenar bandı.
-4. Alttaki şeritten taş seçin; malzeme anında değişir.
+3. "Bitti": taş köşelerin ortanca yüksekliğindeki tek yatay düzleme oturur (+2 mm), kenar bandı yok
+   (`AppConfig.frontBandEnabled`, varsayılan kapalı). Doku taşın en uzun kenarına hizalı, aynalı tekrar (dikiş yok).
+4. Alttaki çekmecede taş şeridi + fiyat kartı + düğmeler. Çekmeceyi aşağı kaydırınca / tutamağa dokununca tek satıra
+   iner (taş, alan · fiyat, fotoğraf, WhatsApp); yukarı kaydırınca açılır. Küçük ekranlarda (iPhone 11, 12-15, SE,
+   mini) kompakt düzen: ince üst çubuk, 44 pt simge düğmeler.
 5. Alan, kenarlar ve tahmini fiyat kartta; kenar uzunlukları kenarların üstünde.
-6. "WhatsApp'tan Teklif Al", "Fotoğraf" (Fotoğraflar'a kaydet + paylaş), "Video" (ekran kaydı, mikrofon kapalı;
-   kayıtta sadece küçük durdur butonu görünür).
+6. **"Fotoğraf" = Gerçekçi fotoğraf:** o anki kamera karesine (mümkünse yüksek çözünürlüklü) taş dokusu perspektifle
+   yerleştirilir, gerçek tezgahın gölgesi/ışık geçişi ve büyük parlamaları taşa aktarılır, kamera greni eklenir;
+   modeller varsa tezgahtaki eşyalar taşın önünde kalır. Sonuç ekranı: önce/sonra kaydırıcı, "Kaydet" (Fotoğraflar)
+   ve "Paylaş" (WhatsApp vb.). Oluşturulamazsa (tezgah kadrajda değil / kameranın arkasında) eski ekran fotoğrafı
+   kaydedilir ve nedeni yazılır. "WhatsApp'tan Teklif Al", "Video" (ekran kaydı, mikrofon kapalı; kayıtta sadece
+   küçük durdur butonu görünür) aynı.
 
 ## Bilinen sınırlar
 
@@ -199,11 +207,15 @@ python -I tools/make_brand_placeholders.py     # logo, AppIcon ve AccentColor ye
   Yemek masası/sehpa gibi "masa" sınıflı yüzeyler tezgah yüksekliği sanılmaz.
 - LiDAR'sız cihazlarda ölçüler yaklaşıktır (uygulamada ve WhatsApp mesajında "yaklaşık" yazar);
   kesin ölçü için keşif gerekir.
-- Tezgah yatay ve tek düzlem kabul edilir (ilk köşenin yüksekliği). Eğimli/çok seviyeli yüzeyler desteklenmez.
-- Kenar bandı sadece "Bitti" anında kameraya bakan kenarlara eklenir; arka/duvar kenarlarında bant yoktur.
+- Tezgah yatay ve tek düzlem kabul edilir (köşelerin ortanca yüksekliği). Eğimli/çok seviyeli yüzeyler desteklenmez.
+- Kenar bandı varsayılan kapalı. Açılırsa (`AppConfig.frontBandEnabled = true`) "Bitti" anında kameraya bakan tüm
+  kenarlara eklenir (tezgah ortasındaki seçimde kalın levha gibi görünür; kenar bazında seçim ileride).
+- Gerçekçi fotoğraf 2D birleştirmedir: LiDAR'sız da çalışır; tezgahtaki eşyaları yalnız tek dokunuş modeli varsa
+  ayırır (yoksa taş eşyaların da üstüne çizilir); ışık aktarımı parametreleri `AppConfig.photo*` / `shadingSettings`.
 - Video kaydı ReplayKit ile ekranın tamamını kaydeder (durdur butonu dahil). İlk kullanımda iOS izin sorar.
 - Uygulama arka plana alınırsa kayıt durdurulup kaydedilmeye çalışılır.
-- Dokular tek parça tekrar eder (repeat); çok küçük kaynak görsellerde (≈500 px) tekrar deseni belirgin olabilir.
+- Dokular aynalı tekrar eder (mirrorRepeat; dikiş çizgisi yok, simetri fark edilebilir); çok küçük kaynak görsellerde
+  (≈500 px) tekrar deseni belirgin olabilir. En iyi sonuç için firma dikişsiz (seamless) ve büyük doku vermeli.
 - Tek dokunuşla seçim (SAM) ilk kullanımda model yükleme nedeniyle birkaç saniye sürebilir; tek düzlem (dokunulan
   yüksekliğindeki yatay düzlem) varsayar; köşe önerisi her zaman elle düzeltilebilir, manuel çizim her zaman kullanılabilir.
 - Windows'ta yazıldı; ilk Mac derlemesinde doğrulanacak noktalar `docs/TODO_MAC.md`'de.

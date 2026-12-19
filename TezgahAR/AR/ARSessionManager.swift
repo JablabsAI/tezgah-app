@@ -1,4 +1,5 @@
 import ARKit
+import AVFoundation
 import Combine
 import CoreVideo
 import Foundation
@@ -57,6 +58,20 @@ struct SamCapture {
     let pixelBuffer: CVPixelBuffer
     let geometry: SamFrameGeometry
     let camera: PinholeCamera
+}
+
+/// One camera frame for the realistic photo (v4): full-resolution image + pinhole camera + the image <->
+/// view / SAM mapping of that frame + ARKit's ambient light estimate.
+struct PhotoCapture {
+    let pixelBuffer: CVPixelBuffer
+    let width: Int
+    let height: Int
+    let geometry: SamFrameGeometry
+    let camera: PinholeCamera
+    /// `ARLightEstimate.ambientIntensity` (lumen, 1000 = neutral); nil without estimate.
+    let ambientIntensity: Float?
+    /// True when ARKit delivered a high-resolution still (`captureHighResolutionFrame`).
+    let isHighResolution: Bool
 }
 
 /// Owns the ARView: session configuration (LiDAR / plane detection / occlusion), coaching overlay,
@@ -175,6 +190,13 @@ final class ARSessionManager: ObservableObject {
             }
         }
         configuration.frameSemantics = semantics
+        // v4: users asked for 0.5x. World tracking video formats come from the wide camera only
+        // (no ultra wide); logged once so a device run confirms it.
+        // TODO(mac): Console (category "AR"): every "video format" line shows AVCaptureDeviceTypeBuiltInWideAngleCamera.
+        for format in ARWorldTrackingConfiguration.supportedVideoFormats {
+            let size = format.imageResolution
+            SessionLog.logger.info("video format \(format.captureDeviceType.rawValue, privacy: .public) \(Int(size.width))x\(Int(size.height)) @\(format.framesPerSecond)")
+        }
         arView.session.run(configuration)
         isRunning = true
     }
@@ -483,6 +505,11 @@ final class ARSessionManager: ObservableObject {
     /// pinhole camera (intrinsics scaled to the image buffer, pose in world space).
     func captureSamFrame() -> SamCapture? {
         guard let frame = arView.session.currentFrame else { return nil }
+        return makeSamCapture(frame: frame)
+    }
+
+    /// Camera image + pinhole camera + view mapping of any ARFrame (current or high-resolution).
+    private func makeSamCapture(frame: ARFrame) -> SamCapture? {
         let viewSize = arView.bounds.size
         guard viewSize.width > 0, viewSize.height > 0 else { return nil }
         let buffer = frame.capturedImage
@@ -527,6 +554,41 @@ final class ARSessionManager: ObservableObject {
             position: SIMD3<Float>(m.columns.3.x, m.columns.3.y, m.columns.3.z)
         )
         return SamCapture(pixelBuffer: buffer, geometry: geometry, camera: pinhole)
+    }
+
+    // MARK: Realistic photo (v4)
+
+    /// A frame for the realistic photo: a high-resolution still when ARKit offers one (iOS 16+;
+    /// `AppConfig.realisticPhotoHighResolution`), else the current video frame.
+    func capturePhotoFrame() async -> PhotoCapture? {
+        var frame: ARFrame?
+        var isHighResolution = false
+        if AppConfig.realisticPhotoHighResolution {
+            // TODO(mac): `ARSession.captureHighResolutionFrame(completion:)` (iOS 16) works without changing the
+            // session's video format and returns an image bigger than 1920x1440 with matching intrinsics
+            // (Console "Photo": "frame WxH highRes=true"); if it errors, the current frame is used (fine).
+            frame = await withCheckedContinuation { (continuation: CheckedContinuation<ARFrame?, Never>) in
+                arView.session.captureHighResolutionFrame { captured, error in
+                    if let error {
+                        PhotoLog.logger.info("high-resolution frame failed: \(String(describing: error), privacy: .public)")
+                    }
+                    continuation.resume(returning: captured)
+                }
+            }
+            isHighResolution = frame != nil
+        }
+        if frame == nil { frame = arView.session.currentFrame }
+        guard let frame, let capture = makeSamCapture(frame: frame) else { return nil }
+        let buffer = frame.capturedImage
+        return PhotoCapture(
+            pixelBuffer: buffer,
+            width: CVPixelBufferGetWidth(buffer),
+            height: CVPixelBufferGetHeight(buffer),
+            geometry: capture.geometry,
+            camera: capture.camera,
+            ambientIntensity: frame.lightEstimate.map { Float($0.ambientIntensity) },
+            isHighResolution: isHighResolution
+        )
     }
 
     // MARK: Camera / projection

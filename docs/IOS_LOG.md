@@ -139,3 +139,49 @@
 - **Risk:** bant 0,15–0,90 m uzun boylu kullanıcıda (telefon tezgahın >0,90 m üstünde) gerçek tezgahı reddedebilir
   (teşhis `kamera altı=`), zemin görülmeden yemek masası (≈0,70 m altta) bant içinde kalır; post-build fazının Info.plist'ten
   sonra çalışması Mac'te doğrulanmalı (yoksa `sürüm ?`, derleme yine geçer).
+
+## 2026-12-19 — v4: sade ekran + gerçekçilik (cihaz testi 2 sonrası; ios-ajani, Windows; derlenmedi)
+
+- **Cihaz testi 2 (iPhone 11, LiDAR yok, Xcode 16.0, derlendi + çalıştı):** takip/SAM iyi; taş "üstüne yapıştırılmış
+  blok" gibi (her kenarda 2 cm bant), içinde köşegen "dağ" biçimli açık/koyu kırık, ışık düz, ekran küçük telefonda dolu.
+- **Köşegen kırığın kök nedeni (kodda üç şüphe tek tek kontrol edildi):** (a) düzlemsellik DEĞİL — `projectToHorizontalPlane`
+  y'yi atıyordu, tüm üst yüz `topOffset`'te; (b) sarım DEĞİL — `appendTriangle` her üçgeni +y normaline göre çeviriyordu
+  (2D CCW → 3D'de −y idi, düzeltiliyordu), normaller açık (0,1,0); (c) **NEDEN:** UV dünya x/z eksenine hizalı ve orijini
+  ilk köşe; dokular dikişsiz değil (calisco-3333: sol üst açık, sağ koyu), `repeat` sampler karo sınırında sert açık/koyu
+  çizgi çiziyor; dünya eksenleri taş kenarına açılı olduğundan iki dikiş (u=1 ve v=1) taşın üstünde köşegen bir "basamak/dağ"
+  oluşturuyordu. Düzeltme: `TextureFrame` (u = en uzun kenar, orijin = o çerçevedeki sınır kutusu köşesi → 60 cm derin
+  tezgahta derinlik boyunca dikiş yok, uzunluk boyunca dikişler kenara dik) + `mirrorRepeat` sampler (komşu karolar ayna:
+  sert çizgi yok). Ayrıca düzlem yüksekliği = köşelerin ortancası (`PolygonBuilder.planeHeight`; tek sapan köşe taşı
+  kaldırmasın), `faceCulling = .back` (`AppConfig.stoneCullsBackFaces`), ön kenar bandı varsayılan kapalı
+  (`AppConfig.frontBandEnabled = false`; ileride kenar bazında: sadece serbest/ön kenarlar seçilebilir).
+- **Malzeme:** roughness 0.4, clearcoat 0.15 (roughness 0.15), specular 0.5, metallic 0. Işık RealityKit IBL
+  (`environmentTexturing = .automatic`); `renderOptions` hiç ayarlanmıyor → kamera greni açık (grep ile doğrulandı).
+  ARKit ışık tahmini canlı malzemeye eklenmedi (IBL zaten ortama uyuyor), yalnız gerçekçi fotoğrafta pozlama (0,75–1,15).
+- **0,5x:** ARKit dünya takibi yalnız geniş açı kamera kullanır (bilinen kısıt); `start()` desteklenen video formatlarını
+  Console "AR"a yazar (cihazda doğrulama, TODO(mac)). Coaching sonrası bir kez "Tezgahın tamamını görmek için bir adım
+  geri çekil" (4 sn).
+- **Gerçekçi fotoğraf (C):** TezgahCore `PhotoGeometry.swift` (`Homography` normalize DLT 4+ nokta / en küçük kareler,
+  `PinholeCamera.project/depth`, Sutherland–Hodgman yakın düzlem kırpma, `PhotoGeometry.plan` (taş çerçevesi; dikdörtgen
+  köşesi kamera arkasına düşerse kamera hizalı çerçeve, derinlik yalnız v'ye bağlı), iç nokta (SAM istemi), doku px/m,
+  SAM kapsama, delikleri doldurmayan SAM bölgesi) + `ShadingMap.swift` (maskeli normalize bulanıklık, kazanç
+  (L/ort)^0.8 kırpılmış, büyük parlama eşiği 1,3×ort). Uygulama: `ARSessionManager.capturePhotoFrame` (high-res, yedek
+  currentFrame), `Capture/RealisticPhotoRenderer` (ayrı CIContext, Task.detached; poligon maskesi CG, SAM maskesi afin,
+  2x2 aynalı blok + CIAffineTile + CIPerspectiveTransform, 320 px ışık haritası, 0,5 px blur + gren, CIBlendWithMask,
+  portre), `Views/RealisticPhotoView` (önce/sonra kaydırıcı, Kaydet, Paylaş). Hata → eski snapshot + neden mesajı.
+- **Sade ekran (A):** güvenli alan yüksekliği < 830 pt → kompakt (iPhone 11 = 818). Çizimde tek satır 44 pt düğmeler
+  (Seç / Geri al / Sıfırla / Bitti), ince üst çubuk; "Bitti" sonrası `PlacedPanelView` çekmece (aşağı kaydır → tek satır:
+  taş, alan · fiyat, foto, WhatsApp). Katalog/fiyat kartı kompakt; teşhis 9 pt / 14 satır.
+- **Testler:** yeni `PhotoGeometryTests` (14), `ShadingMapTests` (8), `PolygonBuilderTests` +5 (ortanca düzlem, düz üst yüz
+  + +y'den CCW, en uzun kenara hizalı UV (30° dönük 2,0/1,9 × 0,6 m: v 0…1), sınır kutusu orijini, bant kapalı). Beklenen
+  değerler elle + Python (`D:\tezgah-app\qa-scratch\v4_expected.py`, `v4_dlt.py`: DLT aynası float32 hedeflerle, kamera
+  projeksiyonu 503,100 / 396,923 px, 2828,43 px/m, 0,4^0,8 = 0,480450). Mevcut UV testleri kare için aynı kaldı.
+- **Kontrol:** `python -I tools/static_check.py` geçti; TODO_MAC.md ↔ koddaki TODO(mac) birebir (script ile); yeni/değişen
+  Swift dosyaları derleyici gözüyle okundu.
+- **TODO(mac): 38** (32 Swift + 4 project.yml + 2 fetch_models.sh; eski 3 CounterMeshFactory maddesi kalktı/birleşti, +8 yeni: clearcoat/
+  specular init, culling, dikiş/kırık cihaz kontrolü, video formatları, high-res kare, ışık haritası satır sırası,
+  perspektif köşe eşlemesi, fotoğraf parametreleri).
+- **Risk:** `faceCulling = .back` sarım kuralı tersse taş görünmez (tek bayrak: `stoneCullsBackFaces = false`);
+  CIPerspectiveTransform köşe eşlemesi / ışık haritası satır sırası cihazda doğrulanmalı (ters görünürse tek satır);
+  SAM fotoğrafta tezgah yerine eşyayı seçerse kapsama kontrolü düşürür (eşyalar o zaman taşın altında kalır);
+  high-res kare + SAM encode ile fotoğraf 1-2 sn sürebilir. Kalan: kenar bazında bant seçimi, canlı AR'da ışık tahmini
+  ile renk uyarlama (abartmamak için yapılmadı).

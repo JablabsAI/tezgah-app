@@ -88,10 +88,93 @@ public struct MeshData: Equatable {
     }
 }
 
+/// How the stone texture lies on the countertop plane (anchor-local 2D space, meters).
+///
+/// The texture's u axis runs along the outline's longest edge, so tile seams are parallel to the
+/// stone's edges (a world-axis-aligned grid shows seams as diagonal "steps" across the stone, device
+/// test 2026-12-19). `origin` is the corner of the outline's bounding box in that rotated frame, so
+/// every outline point has u, v >= 0 and a counter shallower than one tile has no seam across its depth.
+public struct TextureFrame: Equatable, Sendable {
+    /// Bounding-box corner (u = v = 0), local 2D coordinates.
+    public let origin: Point2
+    /// Unit vector along the longest edge.
+    public let axisU: Point2
+    /// `axisU` turned 90 degrees counter-clockwise in (x, y).
+    public let axisV: Point2
+
+    public init(origin: Point2, axisU: Point2) {
+        self.origin = origin
+        let length = max(Vec.length(axisU), 1e-9)
+        let u = axisU / length
+        self.axisU = u
+        self.axisV = Point2(-u.y, u.x)
+    }
+
+    /// World-axis frame (u = x, v = y) at `origin`.
+    public static let identity = TextureFrame(origin: Point2(0, 0), axisU: Point2(1, 0))
+
+    /// Coordinates of a local point in this frame, meters.
+    public func coordinates(of p: Point2) -> Point2 {
+        let d = p - origin
+        return Point2(d.x * axisU.x + d.y * axisU.y, d.x * axisV.x + d.y * axisV.y)
+    }
+
+    /// Local point of frame coordinates (u, v) in meters.
+    public func point(u: Float, v: Float) -> Point2 {
+        origin + axisU * u + axisV * v
+    }
+
+    /// Texture coordinates (tile units) of a local point.
+    public func uv(of p: Point2, tileMeters: Float) -> Point2 {
+        coordinates(of: p) / max(tileMeters, 0.01)
+    }
+
+    /// Frame for an outline: u along the longest edge (first one on ties), origin at the bounding-box
+    /// minimum. Identity for fewer than 2 points.
+    public static func aligned(to outline: [Point2]) -> TextureFrame {
+        let n = outline.count
+        guard n >= 2 else { return .identity }
+        var best = 0
+        var bestLength: Float = -1
+        for i in 0..<n {
+            let length = Vec.distance(outline[i], outline[(i + 1) % n])
+            if length > bestLength {
+                bestLength = length
+                best = i
+            }
+        }
+        guard bestLength > 1e-6 else { return .identity }
+        let direction = outline[(best + 1) % n] - outline[best]
+        let unaligned = TextureFrame(origin: Point2(0, 0), axisU: direction)
+        var minU = Float.greatestFiniteMagnitude
+        var minV = Float.greatestFiniteMagnitude
+        for p in outline {
+            let c = unaligned.coordinates(of: p)
+            minU = min(minU, c.x)
+            minV = min(minV, c.y)
+        }
+        return TextureFrame(origin: unaligned.point(u: minU, v: minV), axisU: direction)
+    }
+
+    /// Size (u, v extent, meters) of the outline's bounding box in this frame.
+    public func extent(of outline: [Point2]) -> Point2 {
+        var maxU: Float = 0
+        var maxV: Float = 0
+        for p in outline {
+            let c = coordinates(of: p)
+            maxU = max(maxU, c.x)
+            maxV = max(maxV, c.y)
+        }
+        return Point2(maxU, maxV)
+    }
+}
+
 /// Countertop geometry in anchor-local space (origin = first drawn corner, y up).
 public struct CounterGeometry: Equatable {
     /// Cleaned outline, original drawing order (x = local X, y = local Z).
     public let outline: [Point2]
+    /// Texture placement shared by the live mesh and the realistic photo.
+    public let textureFrame: TextureFrame
     /// `frontEdges[i]` is true when edge outline[i] -> outline[i+1] got a front band.
     public let frontEdges: [Bool]
     /// Top face (normal +y) at y = topOffset.
@@ -124,6 +207,17 @@ public enum PolygonBuilder {
     /// relative to `origin`: result.x = world x - origin.x, result.y = world z - origin.z.
     public static func projectToHorizontalPlane(_ points: [Point3], origin: Point3) -> [Point2] {
         points.map { Point2($0.x - origin.x, $0.z - origin.z) }
+    }
+
+    /// Height of the countertop plane from the tapped corners' heights: the median, so one corner
+    /// from a different source (plane / estimate / fallback height) cannot tilt or lift the stone.
+    /// Every corner is then projected onto this one horizontal plane (the mesh is exactly planar).
+    public static func planeHeight(_ heights: [Float]) -> Float? {
+        guard !heights.isEmpty else { return nil }
+        let sorted = heights.sorted()
+        let mid = sorted.count / 2
+        if sorted.count % 2 == 1 { return sorted[mid] }
+        return (sorted[mid - 1] + sorted[mid]) / 2
     }
 
     /// Shoelace signed area (m²). Positive = counter-clockwise in (x, y).
@@ -406,9 +500,10 @@ public enum PolygonBuilder {
     /// - Parameters:
     ///   - points: corners relative to the origin (x = local X, y = local Z), any winding.
     ///   - viewer: camera position in the same 2D space at "Bitti" time; nil = no front band.
-    /// - Returns: top face at y = `topOffset` (normal +y, UV = position / texture size) and a
-    ///   vertical band of `bandHeight` under every front edge whose UVs continue the top face
-    ///   over the edge.
+    /// - Returns: top face at y = `topOffset` (one plane, every normal exactly +y, every triangle
+    ///   counter-clockwise seen from +y; UV = `TextureFrame` coordinates / texture size, u along the
+    ///   longest edge) and, when `viewer` is given and `bandHeight` > 0, a vertical band under every
+    ///   front edge whose UVs continue the top face over the edge.
     public static func buildCounter(
         points: [Point2],
         viewer: Point2?,
@@ -421,12 +516,13 @@ public enum PolygonBuilder {
         let tile = max(options.textureSizeMeters, 0.01)
         let topY = options.topOffset
         let up = Point3(0, 1, 0)
+        let frame = TextureFrame.aligned(to: outline)
 
         var top = MeshData()
         for p in outline {
             top.positions.append(Point3(p.x, topY, p.y))
             top.normals.append(up)
-            top.uvs.append(p / tile)
+            top.uvs.append(frame.uv(of: p, tileMeters: tile))
         }
         var t = 0
         while t + 2 < triangles.count {
@@ -460,11 +556,16 @@ public enum PolygonBuilder {
                 Point3(a.x, bottomY, a.y),
             ])
             band.normals.append(contentsOf: [normal3, normal3, normal3, normal3])
-            band.uvs.append(contentsOf: [a / tile, b / tile, (b + unfold) / tile, (a + unfold) / tile])
+            band.uvs.append(contentsOf: [
+                frame.uv(of: a, tileMeters: tile),
+                frame.uv(of: b, tileMeters: tile),
+                frame.uv(of: b + unfold, tileMeters: tile),
+                frame.uv(of: a + unfold, tileMeters: tile),
+            ])
             band.appendTriangle(base, base + 1, base + 2, facing: normal3)
             band.appendTriangle(base, base + 2, base + 3, facing: normal3)
         }
 
-        return CounterGeometry(outline: outline, frontEdges: front, top: top, band: band)
+        return CounterGeometry(outline: outline, textureFrame: frame, frontEdges: front, top: top, band: band)
     }
 }

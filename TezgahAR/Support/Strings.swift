@@ -14,6 +14,8 @@ enum Strings {
         static let counterFound = "Tezgah bulundu, köşelerine dokun"
         /// No countertop-height surface for a while, or two taps in a row found nothing.
         static let whiteSurfaceTip = "Beyaz veya parlak tezgahlarda üzerine bir kitap, havlu ya da gazete koyup telefonu yavaşça gezdir."
+        /// Once after coaching (AR uses the normal wide camera; there is no 0.5x in AR).
+        static let stepBack = "Tezgahın tamamını görmek için bir adım geri çekil"
 
         /// Tap rejected by the surface filter (shown briefly).
         static func wrongSurface(_ rejection: SurfaceRejection) -> String {
@@ -58,6 +60,12 @@ enum Strings {
         static let reset = "Sıfırla"
         static let done = "Bitti"
         static let photo = "Fotoğraf"
+        static let save = "Kaydet"
+        static let share = "Paylaş"
+        static let close = "Kapat"
+        static let expand = "Paneli aç"
+        static let collapse = "Paneli küçült"
+        static let oneTapShort = "Seç"
         static let video = "Video"
         static let stop = "Durdur"
         static let whatsapp = "WhatsApp'tan Teklif Al"
@@ -83,6 +91,23 @@ enum Strings {
         static let recordingFailed = "Video kaydı başlatılamadı"
         static let recordingStopFailed = "Video kaydı kaydedilemedi"
         static let recording = "Kaydediliyor"
+        static let preparingPhoto = "Gerçekçi fotoğraf hazırlanıyor…"
+        static let before = "Önce"
+        static let after = "Sonra"
+        static let realisticTitle = "Gerçekçi fotoğraf"
+        static let shareHint = "Paylaş menüsünden WhatsApp'ı seçebilirsin"
+
+        /// The realistic photo could not be made; the screen photo (snapshot) was used instead.
+        static func realisticFallback(_ error: PhotoPlanError?) -> String {
+            switch error {
+            case .behindCamera?:
+                return "Gerçekçi fotoğraf için bir adım geri çekil. Ekran fotoğrafı kaydedildi."
+            case .outOfView?:
+                return "Gerçekçi fotoğraf için tezgahı kadraja al. Ekran fotoğrafı kaydedildi."
+            case .degenerate?, nil:
+                return "Gerçekçi fotoğraf oluşturulamadı. Ekran fotoğrafı kaydedildi."
+            }
+        }
     }
 
     enum Permission {

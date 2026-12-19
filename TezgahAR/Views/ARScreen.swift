@@ -12,6 +12,8 @@ struct ARScreen: View {
 
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.openURL) private var openURL
+    /// Placed-stone drawer expanded (v4); collapses to one row so the countertop stays visible.
+    @State private var isPanelExpanded = true
 
     private var theme: BrandTheme { viewModel.theme }
 
@@ -40,13 +42,32 @@ struct ARScreen: View {
                     .ignoresSafeArea()
                     .allowsHitTesting(false)
 
-                controls
+                GeometryReader { proxy in
+                    controls(compact: proxy.size.height < AppConfig.compactLayoutMaxHeight)
+                }
+            }
+
+            if viewModel.isPreparingPhoto {
+                PreparingPhotoView()
+                    .transition(.opacity)
             }
         }
         .tint(theme.accent)
         .sheet(item: $viewModel.shareItem) { item in
             ShareSheet(items: item.items)
                 .ignoresSafeArea()
+        }
+        .fullScreenCover(item: $viewModel.realisticPhoto) { photo in
+            RealisticPhotoView(
+                photo: photo,
+                accent: theme.accent,
+                onSave: { image in await viewModel.saveToPhotos(image) },
+                onClose: { viewModel.realisticPhoto = nil }
+            )
+        }
+        .onChange(of: viewModel.phase) { _, newPhase in
+            // Every new stone starts with the full drawer (stone strip + price).
+            if newPhase == .placed { isPanelExpanded = true }
         }
         .onChange(of: scenePhase) { _, newPhase in
             // Leaving the app while recording: stop and save safely.
@@ -62,59 +83,76 @@ struct ARScreen: View {
 
     // MARK: Controls
 
-    private var controls: some View {
-        VStack(spacing: 10) {
-            TopBar(theme: theme, hint: session.isCoachingActive ? nil : hintText, toast: viewModel.toast) {
+    /// v4 focus layout: thin top bar, the camera in the middle, one compact panel at the bottom.
+    private func controls(compact: Bool) -> some View {
+        VStack(spacing: compact ? 6 : 10) {
+            TopBar(theme: theme, hint: session.isCoachingActive ? nil : hintText, toast: viewModel.toast, compact: compact) {
                 viewModel.toggleDiagnostics()
             }
 
             // Hidden diagnostics (long press on the top bar); renders nothing while off.
-            DiagnosticsOverlayView(store: session.diagnostics)
+            DiagnosticsOverlayView(store: session.diagnostics, compact: compact)
 
             Spacer(minLength: 0)
 
             if !session.isCoachingActive {
-                if viewModel.phase == .placed {
-                    if let estimate = viewModel.estimate, let measurement = viewModel.measurement {
-                        QuoteCardView(
-                            item: viewModel.selectedItem,
-                            measurement: measurement,
-                            estimate: estimate,
-                            isApproximate: viewModel.isMeasurementApproximate
-                        )
-                    }
-                    CatalogStripView(
-                        items: catalog.items,
-                        thumbnails: catalog.thumbnails,
-                        selectedID: viewModel.selectedItem?.id,
-                        accent: theme.accent
-                    ) { item in
-                        viewModel.select(item)
+                switch viewModel.phase {
+                case .drawing:
+                    controlPanel(compact: compact)
+                case .placed:
+                    PlacedPanelView(
+                        isExpanded: $isPanelExpanded,
+                        compact: compact,
+                        item: viewModel.selectedItem,
+                        thumbnail: viewModel.selectedItem.flatMap { catalog.thumbnails[$0.id] },
+                        measurement: viewModel.measurement,
+                        estimate: viewModel.estimate,
+                        isApproximate: viewModel.isMeasurementApproximate,
+                        isBusy: viewModel.isBusy,
+                        catalogStrip: AnyView(
+                            CatalogStripView(
+                                items: catalog.items,
+                                thumbnails: catalog.thumbnails,
+                                selectedID: viewModel.selectedItem?.id,
+                                accent: theme.accent,
+                                compact: compact
+                            ) { item in
+                                viewModel.select(item)
+                            }
+                        ),
+                        onPhoto: { Task { await viewModel.takePhoto() } },
+                        onWhatsApp: { openWhatsApp() }
+                    ) {
+                        controlPanel(compact: compact)
                     }
                 }
-                ControlPanelView(
-                    phase: viewModel.phase,
-                    canUndo: viewModel.canUndo,
-                    canFinish: viewModel.canFinish,
-                    isBusy: viewModel.isBusy || viewModel.isSamBusy,
-                    samMode: samMode,
-                    onSam: { viewModel.startSam() },
-                    onSamCancel: { viewModel.cancelSam() },
-                    onUndo: { viewModel.undo() },
-                    onReset: { viewModel.reset() },
-                    onFinish: { viewModel.finish() },
-                    onPhoto: { Task { await viewModel.takePhoto() } },
-                    onVideo: { Task { await viewModel.startRecording() } },
-                    onWhatsApp: { openWhatsApp() }
-                )
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.bottom, 8)
+        .padding(.horizontal, compact ? 8 : 12)
+        .padding(.bottom, compact ? 4 : 8)
         .animation(.easeInOut(duration: 0.2), value: viewModel.samState)
         .task(id: viewModel.toastID) {
             await viewModel.dismissToastAfterDelay()
         }
+    }
+
+    private func controlPanel(compact: Bool) -> some View {
+        ControlPanelView(
+            phase: viewModel.phase,
+            canUndo: viewModel.canUndo,
+            canFinish: viewModel.canFinish,
+            isBusy: viewModel.isBusy || viewModel.isSamBusy,
+            samMode: samMode,
+            compact: compact,
+            onSam: { viewModel.startSam() },
+            onSamCancel: { viewModel.cancelSam() },
+            onUndo: { viewModel.undo() },
+            onReset: { viewModel.reset() },
+            onFinish: { viewModel.finish() },
+            onPhoto: { Task { await viewModel.takePhoto() } },
+            onVideo: { Task { await viewModel.startRecording() } },
+            onWhatsApp: { openWhatsApp() }
+        )
     }
 
     /// v3 button: hidden without models, disabled until a horizontal surface is known.
@@ -164,23 +202,24 @@ private struct TopBar: View {
     let theme: BrandTheme
     let hint: String?
     let toast: String?
+    var compact = false
     let onLongPress: () -> Void
 
     var body: some View {
-        HStack(alignment: .center, spacing: 10) {
+        HStack(alignment: .center, spacing: compact ? 8 : 10) {
             if let logo = theme.logo {
                 Image(uiImage: logo)
                     .resizable()
                     .scaledToFit()
-                    .frame(width: 36, height: 36)
+                    .frame(width: compact ? 26 : 36, height: compact ? 26 : 36)
                     .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                     .accessibilityLabel(Strings.Accessibility.logo)
             }
             if let text = toast ?? hint {
                 Text(text)
-                    .font(.subheadline.weight(.medium))
+                    .font((compact ? Font.footnote : Font.subheadline).weight(.medium))
                     .foregroundStyle(.primary)
-                    .lineLimit(3)
+                    .lineLimit(compact ? 2 : 3)
                     .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .transition(.opacity)
@@ -189,9 +228,9 @@ private struct TopBar: View {
                 Spacer(minLength: 0)
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .padding(.horizontal, compact ? 10 : 12)
+        .padding(.vertical, compact ? 6 : 10)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: compact ? 14 : 18, style: .continuous))
         .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
         .onLongPressGesture(minimumDuration: AppConfig.diagnosticsLongPress, perform: onLongPress)
         .animation(.easeInOut(duration: 0.2), value: toast ?? hint)
@@ -201,11 +240,14 @@ private struct TopBar: View {
 /// Hidden diagnostics text (monospaced, readable in screen recordings). Nothing while off.
 private struct DiagnosticsOverlayView: View {
     @ObservedObject var store: DiagnosticsStore
+    /// Small screens: smaller text, at most 14 lines (the camera must stay visible in test videos).
+    var compact = false
 
     var body: some View {
         if store.isEnabled {
             Text(store.text)
-                .font(.system(size: 12, weight: .regular, design: .monospaced))
+                .font(.system(size: compact ? 9 : 12, weight: .regular, design: .monospaced))
+                .lineLimit(compact ? 14 : nil)
                 .foregroundStyle(.white)
                 .multilineTextAlignment(.leading)
                 .fixedSize(horizontal: false, vertical: true)
@@ -213,6 +255,23 @@ private struct DiagnosticsOverlayView: View {
                 .padding(8)
                 .background(Color.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 .allowsHitTesting(false)
+        }
+    }
+}
+
+/// Full-screen dim + spinner while the realistic photo is made (a second or two).
+private struct PreparingPhotoView: View {
+    var body: some View {
+        ZStack {
+            Color.black.opacity(0.35).ignoresSafeArea()
+            VStack(spacing: 12) {
+                ProgressView()
+                    .controlSize(.large)
+                Text(Strings.Capture.preparingPhoto)
+                    .font(.subheadline.weight(.medium))
+            }
+            .padding(20)
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         }
     }
 }

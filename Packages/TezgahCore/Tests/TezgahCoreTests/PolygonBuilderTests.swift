@@ -270,4 +270,79 @@ final class PolygonBuilderTests: XCTestCase {
         let geometry = try PolygonBuilder.buildCounter(points: cw, viewer: nil)
         XCTAssertEqual(geometry.outline, cw)
     }
+    // MARK: v4 (device test 2026-12-19): planar top, texture frame along the longest edge
+
+    func testPlaneHeightIsTheMedian() {
+        XCTAssertEqual(PolygonBuilder.planeHeight([0.91, 0.90, 0.95]), 0.91)
+        XCTAssertEqual(PolygonBuilder.planeHeight([0.90, 0.92, 0.94, 1.10])!, 0.93, accuracy: 1e-6)
+        XCTAssertEqual(PolygonBuilder.planeHeight([0.9]), 0.9)
+        XCTAssertNil(PolygonBuilder.planeHeight([]))
+    }
+
+    func testTopFaceIsOnePlaneFacingUp() throws {
+        for shape in [square, lShape, uShape, Array(lShape.reversed()), Array(uShape.reversed())] {
+            let geometry = try PolygonBuilder.buildCounter(points: shape, viewer: nil)
+            let top = geometry.top
+            for p in top.positions { XCTAssertEqual(p.y, 0.002, accuracy: 1e-7) }
+            for n in top.normals { XCTAssertEqual(n, Point3(0, 1, 0)) }
+            // Counter-clockwise seen from +y: (b - a) x (c - a) points up for every triangle.
+            var t = 0
+            while t + 2 < top.indices.count {
+                let a = top.positions[Int(top.indices[t])]
+                let b = top.positions[Int(top.indices[t + 1])]
+                let c = top.positions[Int(top.indices[t + 2])]
+                XCTAssertGreaterThan(cross(b - a, c - a).y, 0, "triangle \(t / 3) faces down")
+                t += 3
+            }
+            XCTAssertEqual(PolygonBuilder.triangulatedArea(geometry.outline, PolygonBuilder.triangulate(geometry.outline)),
+                           PolygonBuilder.area(shape), accuracy: 1e-5)
+        }
+    }
+
+    func testTextureFrameFollowsTheLongestEdge() throws {
+        // 0.6 m deep counter (front edge 2.0 m, back edge 1.9 m) rotated by 30°: u runs along the 2 m
+        // edge, so the seams are parallel to the stone's edges and the depth (= one 60 cm tile) has no
+        // seam: v in 0...1.
+        let c: Float = 0.8660254, sn: Float = 0.5
+        func rotate(_ u: Float, _ v: Float) -> Point2 { Point2(u * c - v * sn, u * sn + v * c) }
+        let rotated: [Point2] = [rotate(0, 0), rotate(2, 0), rotate(1.95, 0.6), rotate(0.05, 0.6)]
+        let geometry = try PolygonBuilder.buildCounter(
+            points: rotated, viewer: nil, options: CounterGeometryOptions(textureSizeMeters: 0.6)
+        )
+        let frame = geometry.textureFrame
+        XCTAssertEqual(frame.axisU.x, c, accuracy: 1e-5)
+        XCTAssertEqual(frame.axisU.y, sn, accuracy: 1e-5)
+        XCTAssertEqual(frame.axisV.x, -sn, accuracy: 1e-5)
+        XCTAssertEqual(frame.axisV.y, c, accuracy: 1e-5)
+        let expected: [Point2] = [Point2(0, 0), Point2(2 / 0.6, 0), Point2(1.95 / 0.6, 1), Point2(0.05 / 0.6, 1)]
+        for (uv, e) in zip(geometry.top.uvs, expected) {
+            XCTAssertEqual(uv.x, e.x, accuracy: 1e-4)
+            XCTAssertEqual(uv.y, e.y, accuracy: 1e-4)
+        }
+        XCTAssertEqual(frame.extent(of: geometry.outline).x, 2, accuracy: 1e-5)
+        XCTAssertEqual(frame.extent(of: geometry.outline).y, 0.6, accuracy: 1e-5)
+    }
+
+    func testTextureFrameOriginIsTheBoundingBoxCorner() {
+        // Square drawn from (1.2, 1.2): every UV is still >= 0.
+        let frame = TextureFrame.aligned(to: [Point2(1.2, 1.2), Point2(0, 1.2), Point2(0, 0), Point2(1.2, 0)])
+        for p in square {
+            let uv = frame.uv(of: p, tileMeters: 0.6)
+            XCTAssertGreaterThanOrEqual(uv.x, -1e-6)
+            XCTAssertGreaterThanOrEqual(uv.y, -1e-6)
+            XCTAssertLessThanOrEqual(uv.x, 2 + 1e-5)
+            XCTAssertLessThanOrEqual(uv.y, 2 + 1e-5)
+        }
+        XCTAssertEqual(TextureFrame.aligned(to: [Point2(1, 1)]), TextureFrame.identity)
+    }
+
+    func testNoBandWhenTheBandIsOff() throws {
+        // AppConfig.frontBandEnabled = false passes bandHeight 0 (v4): no band even with a viewer.
+        let geometry = try PolygonBuilder.buildCounter(
+            points: square, viewer: Point2(0.6, 5), options: CounterGeometryOptions(bandHeight: 0)
+        )
+        XCTAssertTrue(geometry.band.isEmpty)
+        XCTAssertEqual(geometry.frontEdges, [false, false, false, false])
+        XCTAssertEqual(geometry.combined, geometry.top)
+    }
 }

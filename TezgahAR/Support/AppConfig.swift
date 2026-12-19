@@ -20,7 +20,11 @@ enum AppConfig {
     /// the extra lift visually.
     // TODO(mac): tune on a LiDAR device (5-10 mm): no holes / flicker in the stone, no visible gap.
     static let occlusionSurfaceOffset: Float = 0.008
-    /// Height of the vertical front edge band.
+    /// Vertical front edge band under the edges facing the camera. Off by default (v4, device test
+    /// 2026-12-19): with a selection in the middle of a counter a band on every edge made the stone look
+    /// like a slab lying on top. Later: per-edge band (only real free edges), see docs/IOS_LOG.md.
+    static let frontBandEnabled = false
+    /// Height of the vertical front edge band (when enabled).
     static let frontBandHeight: Float = 0.02
     /// Edge is "front" when cos(outward normal, direction to camera) >= this.
     static let frontEdgeMinCos: Float = 0.35
@@ -145,9 +149,57 @@ enum AppConfig {
         )
     }
 
-    // Material.
-    /// Polished stone.
-    static let stoneRoughness: Float = 0.25
+    // Material (v4: less "plastic", closer to honed / polished quartz under room light).
+    static let stoneRoughness: Float = 0.4
+    /// Thin glossy layer (PhysicallyBasedMaterial.clearcoat, iOS 15+): low, a soft sheen only.
+    static let stoneClearcoat: Float = 0.15
+    static let stoneClearcoatRoughness: Float = 0.15
+    /// Dielectric specular level (0.5 = default F0 ≈ 4 %).
+    static let stoneSpecular: Float = 0.5
+    /// Cull back faces (the top face winds counter-clockwise seen from +y = RealityKit's front face).
+    // TODO(mac): the stone must be visible from above with culling on. If it disappears, set this to
+    // false (old behaviour: both sides drawn) and report it (the winding convention would be the other one).
+    static let stoneCullsBackFaces = true
+
+    // Realistic photo (v4, "Gerçekçi fotoğraf"): Core Image 2D composite into the camera image.
+    static let realisticPhotoEnabled = true
+    /// Ask ARKit for a high-resolution still (iOS 16+); falls back to the current video frame.
+    static let realisticPhotoHighResolution = true
+    /// The countertop is clipped to the part at least this far in front of the camera (m).
+    static let photoNearClip: Float = 0.1
+    /// Texture rectangle margin around the countertop (m): covers the feathered mask edge.
+    static let photoTexturePadding: Float = 0.02
+    /// Texture resolution: at most this many times the image's own pixels per meter.
+    static let photoTextureOversample: Float = 1.5
+    /// Longest side of the light maps (pixels): light transfer is low frequency.
+    static let photoLightMapSize = 320
+    /// Countertop mask edge softness (image pixels, Gaussian sigma).
+    static let photoMaskFeather: Double = 1.5
+    /// Stone sharpness matched to the camera (Gaussian sigma, pixels).
+    static let photoStoneBlur: Double = 0.5
+    /// Camera grain on the stone (linear amplitude; 0 = off).
+    static let photoGrain: Float = 0.012
+    /// Use the one-tap model on the photo frame so things on the counter stay in front of the stone.
+    static let photoUsesSam = true
+    /// ... only when its mask covers at least this share of the countertop (else it selected something else).
+    static let photoSamMinCoverage: Float = 0.5
+    /// Scale the stone by ARKit's ambient intensity (1000 lm = neutral), clamped to this range.
+    static let photoUsesLightEstimate = true
+    static let photoExposureMin: Float = 0.75
+    static let photoExposureMax: Float = 1.15
+    // TODO(mac): tune on device with real kitchens (shadow depth, reflections, grain): realistic photo of a
+    // dark and a light stone, compare with the "Önce" image; Console category "Photo" logs the timings.
+    static var shadingSettings: ShadingSettings {
+        ShadingSettings(
+            shadingRadiusFraction: 0.04,
+            exponent: 0.8,
+            minGain: 0.45,
+            maxGain: 1.6,
+            highlightRadiusFraction: 0.012,
+            highlightThreshold: 1.3,
+            highlightStrength: 0.6
+        )
+    }
 
     // Drawing helpers (meters).
     static let markerRadius: Float = 0.008
@@ -159,4 +211,10 @@ enum AppConfig {
     static let labelUpdateInterval: Double = 1.0 / 20.0
     static let thumbnailSize = CGSize(width: 144, height: 144)
     static let toastDuration: Double = 3.0
+    /// Compact ("focus") layout below this safe-area height (pt): iPhone 11 (818), 12-15 (≈760),
+    /// SE / mini. Big Plus / Pro Max phones keep the roomy layout.
+    static let compactLayoutMaxHeight: CGFloat = 830
+    /// "Step back to see the whole countertop" once after coaching (no 0.5x: ARKit world tracking
+    /// only uses the wide camera).
+    static let stepBackTipDuration: Double = 4.0
 }

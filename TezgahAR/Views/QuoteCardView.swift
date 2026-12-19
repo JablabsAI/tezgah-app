@@ -7,6 +7,8 @@ struct QuoteCardView: View {
     let measurement: CounterMeasurement
     let estimate: PriceEstimate
     let isApproximate: Bool
+    /// Small screens (v4): no edge list, tighter padding.
+    var compact = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -17,7 +19,7 @@ struct QuoteCardView: View {
                         .foregroundStyle(.secondary)
                     HStack(spacing: 6) {
                         Text(estimate.formattedArea)
-                            .font(.title3.weight(.semibold).monospacedDigit())
+                            .font((compact ? Font.headline : Font.title3).weight(.semibold).monospacedDigit())
                         if isApproximate {
                             Text(Strings.Quote.approximate)
                                 .font(.caption2.weight(.semibold))
@@ -33,7 +35,7 @@ struct QuoteCardView: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     Text(estimate.formattedTotal)
-                        .font(.title3.weight(.bold).monospacedDigit())
+                        .font((compact ? Font.headline : Font.title3).weight(.bold).monospacedDigit())
                         .foregroundStyle(.tint)
                 }
             }
@@ -49,12 +51,14 @@ struct QuoteCardView: View {
             .font(.caption)
             .foregroundStyle(.secondary)
 
-            Text(Strings.Quote.edges + ": " + measurement.edgeLengths.map { TurkishFormat.meters($0) }.joined(separator: " · "))
-                .font(.caption2.monospacedDigit())
-                .foregroundStyle(.secondary)
-                .lineLimit(2)
+            if !compact {
+                Text(Strings.Quote.edges + ": " + measurement.edgeLengths.map { TurkishFormat.meters($0) }.joined(separator: " · "))
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+            }
         }
-        .padding(12)
+        .padding(compact ? 8 : 12)
         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         .accessibilityElement(children: .combine)
     }
