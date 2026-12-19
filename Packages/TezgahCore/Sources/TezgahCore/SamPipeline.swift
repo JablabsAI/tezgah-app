@@ -20,6 +20,11 @@ public struct SamSettings: Equatable, Sendable {
     public var maxAreaM2: Float
     /// No corner farther than this from the tapped point, meters.
     public var maxDistanceFromTap: Float
+    /// v5: keep holes of the selected region (sink, cooktop, things on the counter) with at least this
+    /// many mask cells; 0 = fill every hole (v3/v4 behaviour).
+    public var holeMinCells: Int
+    /// ... and at least this area on the countertop plane (m²).
+    public var holeMinAreaM2: Float
 
     public init(
         maskThreshold: Float = 0,
@@ -32,7 +37,9 @@ public struct SamSettings: Equatable, Sendable {
         maxMaskFraction: Float = 0.85,
         minAreaM2: Float = 0.05,
         maxAreaM2: Float = 15,
-        maxDistanceFromTap: Float = 4
+        maxDistanceFromTap: Float = 4,
+        holeMinCells: Int = 0,
+        holeMinAreaM2: Float = 0.002
     ) {
         self.maskThreshold = maskThreshold
         self.tapSearchRadius = tapSearchRadius
@@ -45,6 +52,8 @@ public struct SamSettings: Equatable, Sendable {
         self.minAreaM2 = minAreaM2
         self.maxAreaM2 = maxAreaM2
         self.maxDistanceFromTap = maxDistanceFromTap
+        self.holeMinCells = holeMinCells
+        self.holeMinAreaM2 = holeMinAreaM2
     }
 }
 
@@ -67,6 +76,15 @@ public struct SamOutcome: Equatable, Sendable {
     public let region: BinaryMask?
     /// Simplified outline in mask cells.
     public let outline: [Point2]
+    /// v5: kept holes on the plane (world, y = planeY), and their outlines in mask cells.
+    public var holes: [[Point3]] = []
+    public var holeOutlines: [[Point2]] = []
+    /// Diagnostics: mask / component statistics (see `MaskExtraction`) and the plane area (m²).
+    public var maskCells = 0
+    public var componentCount = 0
+    public var droppedHoles = 0
+    public var outlineCoverage: Float = 0
+    public var areaM2: Float = 0
 
     public var isAccepted: Bool { corners != nil }
 }
@@ -101,13 +119,22 @@ public enum SamPipeline {
             searchRadius: settings.tapSearchRadius,
             tolerance: settings.simplifyTolerance,
             minVertices: settings.minVertices,
-            maxVertices: settings.maxVertices
+            maxVertices: settings.maxVertices,
+            holeMinCells: settings.holeMinCells
         ) else {
             return SamOutcome(corners: nil, rejection: .noMaskAtTap, region: nil, outline: [])
         }
 
+        func withStats(_ outcome: SamOutcome) -> SamOutcome {
+            var o = outcome
+            o.maskCells = extraction.maskCells
+            o.componentCount = extraction.componentCount
+            o.droppedHoles = extraction.droppedHoles
+            o.outlineCoverage = extraction.outlineCoverage
+            return o
+        }
         func reject(_ reason: SamRejection) -> SamOutcome {
-            SamOutcome(corners: nil, rejection: reason, region: extraction.region, outline: extraction.outline)
+            withStats(SamOutcome(corners: nil, rejection: reason, region: extraction.region, outline: extraction.outline))
         }
 
         if score < settings.minScore { return reject(.lowScore(score)) }
@@ -138,6 +165,29 @@ public enum SamPipeline {
         if PolygonBuilder.isSelfIntersecting(PolygonBuilder.removeDuplicates(local)) {
             return reject(.selfIntersecting)
         }
-        return SamOutcome(corners: corners, rejection: nil, region: extraction.region, outline: extraction.outline)
+        var outcome = withStats(
+            SamOutcome(corners: corners, rejection: nil, region: extraction.region, outline: extraction.outline)
+        )
+        outcome.areaM2 = area
+        // Holes: every corner must hit the plane, and the hole must be big enough there.
+        for hole in extraction.holes {
+            var world: [Point3] = []
+            for cell in hole {
+                guard let p = camera.intersectHorizontalPlane(imagePoint: geometry.maskToImage(cell), planeY: planeY) else { break }
+                world.append(p)
+            }
+            guard world.count == hole.count else {
+                outcome.droppedHoles += 1
+                continue
+            }
+            let holeArea = Float(PolygonBuilder.area(world.map { Point2($0.x - tapWorld.x, $0.z - tapWorld.z) }))
+            guard holeArea >= settings.holeMinAreaM2 else {
+                outcome.droppedHoles += 1
+                continue
+            }
+            outcome.holes.append(world)
+            outcome.holeOutlines.append(hole)
+        }
+        return outcome
     }
 }

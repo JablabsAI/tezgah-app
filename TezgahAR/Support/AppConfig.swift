@@ -145,17 +145,20 @@ enum AppConfig {
             maxMaskFraction: samMaxMaskFraction,
             minAreaM2: samMinAreaM2,
             maxAreaM2: samMaxAreaM2,
-            maxDistanceFromTap: samMaxDistanceFromTap
+            maxDistanceFromTap: samMaxDistanceFromTap,
+            holeMinCells: samKeepsHoles ? samHoleMinCells : 0,
+            holeMinAreaM2: samHoleMinAreaM2
         )
     }
 
-    // Material (v4: less "plastic", closer to honed / polished quartz under room light).
-    static let stoneRoughness: Float = 0.4
-    /// Thin glossy layer (PhysicallyBasedMaterial.clearcoat, iOS 15+): low, a soft sheen only.
-    static let stoneClearcoat: Float = 0.15
-    static let stoneClearcoatRoughness: Float = 0.15
-    /// Dielectric specular level (0.5 = default F0 ≈ 4 %).
-    static let stoneSpecular: Float = 0.5
+    // Material. Values: TezgahCore `StoneMaterialParameters` (v4: roughness 0.4, clearcoat 0.15 /
+    // clearcoat roughness 0.15, specular 0.5, metallic 0 = `.v4Default`; with a catalog `finish` (v5):
+    // polished 0.25 / 0.35, honed 0.55 / 0, leather 0.7 / 0).
+    /// v5: use the catalog item's `finish` for the gloss. false = every stone with the v4 values.
+    static let useCatalogFinish = true
+    /// v5: load stone textures with a full mipmap chain (sharper at a distance, less shimmer).
+    /// false = v4 `TextureResource.load(contentsOf:)` defaults.
+    static let textureExplicitMipmaps = true
     /// Cull back faces (the top face winds counter-clockwise seen from +y = RealityKit's front face).
     // TODO(mac): the stone must be visible from above with culling on. If it disappears, set this to
     // false (old behaviour: both sides drawn) and report it (the winding convention would be the other one).
@@ -200,6 +203,31 @@ enum AppConfig {
             highlightStrength: 0.6
         )
     }
+
+    // Coverage (v5). Every switch below restores the v4 behaviour when set to false / 0.
+    /// One-tap selection keeps the holes of the selected region (sink, cooktop, things standing on the
+    /// counter) instead of filling them. Holes are NOT recognized as sink / cooktop: any gap in the
+    /// mask with enough area becomes a hole.
+    static let samKeepsHoles = true
+    /// ... holes need at least this many mask cells (1 cell ≈ 4 x 4 model px) ...
+    static let samHoleMinCells = 12
+    /// ... and this area on the countertop plane (m²; smaller = mask noise).
+    static let samHoleMinAreaM2: Float = 0.004
+    /// A second one-tap selection is merged with the current outline (union on the countertop plane)
+    /// instead of replacing it: one frame only sees part of a long countertop.
+    static let samMultiRegion = true
+    /// Union grid cell (m), outline simplification tolerance (m) and corner limit.
+    static let unionCellSize: Float = 0.005
+    static let unionTolerance: Float = 0.008
+    static let unionMaxCorners = 40
+    /// Drag a corner (drawing phase) to correct it.
+    static let cornerDragEnabled = true
+    /// A drag starts on a corner within this distance (pt).
+    static let cornerDragRadius: Float = 44
+    /// "Hariç tut": draw a hole by hand (drawing phase).
+    static let excludeEnabled = true
+    /// Realistic photo leaves the holes as camera image.
+    static let photoUsesHoles = true
 
     // Drawing helpers (meters).
     static let markerRadius: Float = 0.008

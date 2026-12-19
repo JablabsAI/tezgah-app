@@ -19,10 +19,16 @@ struct ARScreen: View {
 
     var body: some View {
         ZStack {
-            ARContainerView(session: session) { point in
-                viewModel.handleTap(at: point)
-            }
+            ARContainerView(
+                session: session,
+                onTap: { point in viewModel.handleTap(at: point) },
+                canStartDrag: { point in viewModel.canDragCorner(at: point) },
+                onDrag: { state, point in viewModel.handleDrag(state: state, at: point) }
+            )
             .ignoresSafeArea()
+
+            // v5 diagnostic views (raw mask / contour / live polygon); nothing unless switched on.
+            DiagnosticLayersView(store: session.diagnostics, viewModel: viewModel, labelStore: labelStore)
 
             // v3: detected countertop mask, shown for a moment (view-sized image, same frame as the ARView).
             if let overlay = viewModel.samOverlay {
@@ -92,6 +98,9 @@ struct ARScreen: View {
 
             // Hidden diagnostics (long press on the top bar); renders nothing while off.
             DiagnosticsOverlayView(store: session.diagnostics, compact: compact)
+            DiagnosticTogglesView(store: session.diagnostics, compact: compact) { suppressed in
+                viewModel.setOcclusionSuppressed(suppressed)
+            }
 
             Spacer(minLength: 0)
 
@@ -143,12 +152,14 @@ struct ARScreen: View {
             canFinish: viewModel.canFinish,
             isBusy: viewModel.isBusy || viewModel.isSamBusy,
             samMode: samMode,
+            excludeMode: excludeMode,
             compact: compact,
             onSam: { viewModel.startSam() },
             onSamCancel: { viewModel.cancelSam() },
             onUndo: { viewModel.undo() },
             onReset: { viewModel.reset() },
             onFinish: { viewModel.finish() },
+            onExclude: { viewModel.toggleExclude() },
             onPhoto: { Task { await viewModel.takePhoto() } },
             onVideo: { Task { await viewModel.startRecording() } },
             onWhatsApp: { openWhatsApp() }
@@ -165,7 +176,15 @@ struct ARScreen: View {
         }
     }
 
+    /// v5 "Hariç tut" button.
+    private var excludeMode: ControlPanelView.ExcludeMode {
+        guard viewModel.isExcludeAvailable else { return .hidden }
+        if viewModel.isExcluding { return .active }
+        return .available(enabled: viewModel.canToggleExclude)
+    }
+
     private var hintText: String {
+        if viewModel.isExcluding { return Strings.Hint.excluding }
         switch viewModel.samState {
         case .awaitingTap: return Strings.Sam.tapOnce
         case .detecting, .showingMask: return Strings.Sam.detecting
@@ -256,6 +275,96 @@ private struct DiagnosticsOverlayView: View {
                 .background(Color.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 .allowsHitTesting(false)
         }
+    }
+}
+
+/// v5 diagnostics switches (only while diagnostics are on): raw mask, contour, live polygon, occlusion A/B.
+private struct DiagnosticTogglesView: View {
+    @ObservedObject var store: DiagnosticsStore
+    var compact = false
+    let onOcclusion: (Bool) -> Void
+
+    var body: some View {
+        if store.isEnabled {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    toggle(Strings.Diagnostics.toggleMask, isOn: store.showsRawMask) { store.showsRawMask.toggle() }
+                    toggle(Strings.Diagnostics.toggleContour, isOn: store.showsContour) { store.showsContour.toggle() }
+                    toggle(Strings.Diagnostics.togglePolygon, isOn: store.showsPolygon) { store.showsPolygon.toggle() }
+                    toggle(Strings.Diagnostics.toggleOcclusion, isOn: store.suppressesOcclusion) {
+                        onOcclusion(!store.suppressesOcclusion)
+                    }
+                }
+                if store.showsRawMask || store.showsContour {
+                    Text(Strings.Diagnostics.frozenFrameNote)
+                        .font(.system(size: compact ? 9 : 11))
+                        .foregroundStyle(.white)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private func toggle(_ title: String, isOn: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: compact ? 11 : 13, weight: .semibold))
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+                .padding(.horizontal, 8)
+                .frame(minHeight: 36)
+                .foregroundStyle(isOn ? Color.black : Color.white)
+                .background(isOn ? Color.yellow : Color.black.opacity(0.55), in: Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// v5 diagnostic layers over the camera. Raw mask / contour: the last selection's frozen frame (they
+/// slide when the phone moves). Polygon: the current outline (accent) and holes (red) projected live.
+private struct DiagnosticLayersView: View {
+    @ObservedObject var store: DiagnosticsStore
+    @ObservedObject var viewModel: CounterViewModel
+    @ObservedObject var labelStore: EdgeLabelStore
+
+    var body: some View {
+        ZStack {
+            if store.isEnabled, store.showsRawMask, let image = viewModel.samDebugMask {
+                Image(uiImage: image).resizable()
+            }
+            if store.isEnabled, store.showsContour, let image = viewModel.samDebugContour {
+                Image(uiImage: image).resizable()
+            }
+            if store.isEnabled, store.showsPolygon {
+                PolygonDebugShape(points: labelStore.debugOutline)
+                    .stroke(viewModel.theme.accent, style: StrokeStyle(lineWidth: 2, dash: [8, 4]))
+                ForEach(Array(labelStore.debugHoles.enumerated()), id: \.offset) { _, hole in
+                    PolygonDebugShape(points: hole)
+                        .stroke(Color.red, style: StrokeStyle(lineWidth: 2, dash: [4, 4]))
+                }
+            }
+        }
+        .ignoresSafeArea()
+        .allowsHitTesting(false)
+    }
+}
+
+/// Closed polyline through view points; a nil point (behind the camera / off view) breaks the line.
+private struct PolygonDebugShape: Shape {
+    let points: [CGPoint?]
+
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        let n = points.count
+        guard n >= 2 else { return path }
+        for i in 0..<n {
+            guard let a = points[i], let b = points[(i + 1) % n] else { continue }
+            if n == 2, i == 1 { break }
+            path.move(to: a)
+            path.addLine(to: b)
+            path.addEllipse(in: CGRect(x: a.x - 4, y: a.y - 4, width: 8, height: 8))
+        }
+        return path
     }
 }
 

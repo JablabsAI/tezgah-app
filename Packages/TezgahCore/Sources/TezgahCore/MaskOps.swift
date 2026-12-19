@@ -40,6 +40,20 @@ public struct MaskExtraction: Equatable, Sendable {
     public let outline: [Point2]
     public let region: BinaryMask
     public let cellCount: Int
+    /// v5 diagnostics / holes. Set cells of the whole thresholded mask (all components).
+    public var maskCells: Int = 0
+    /// 4-connected components of the thresholded mask (1 = only the tapped region).
+    public var componentCount: Int = 0
+    /// Cells of the tapped component before hole filling (`cellCount` - this = hole cells).
+    public var componentCells: Int = 0
+    /// Holes of the tapped component with at least `holeMinCells` cells, simplified outlines in mask
+    /// cells (cell centers of the hole). Empty when hole keeping is off.
+    public var holes: [[Point2]] = []
+    /// Holes smaller than `holeMinCells` (noise, dropped).
+    public var droppedHoles: Int = 0
+    /// Shoelace area of the simplified outline / filled cells: < ~0.9 means the simplification (or
+    /// the 4...12 corner limit) cut away part of the region (diagnostics, hypothesis (b)).
+    public var outlineCoverage: Float = 0
 }
 
 /// Mask -> outline polygon for the one-tap selection (pure Swift; ported from Android `MaskOps.kt`).
@@ -334,7 +348,10 @@ public enum MaskOps {
         searchRadius: Int,
         tolerance: Float,
         minVertices: Int,
-        maxVertices: Int
+        maxVertices: Int,
+        holeMinCells: Int = 0,
+        holeTolerance: Float = 1.0,
+        holeMaxVertices: Int = 10
     ) -> MaskExtraction? {
         guard logits.count == width * height, width > 0, height > 0 else { return nil }
         guard tap.x.isFinite, tap.y.isFinite else { return nil }
@@ -350,6 +367,70 @@ public enum MaskOps {
         guard contour.count >= 3 else { return nil }
         let outline = simplifyToRange(contour, tolerance: tolerance, minVertices: minVertices, maxVertices: maxVertices)
         guard outline.count >= 3 else { return nil }
-        return MaskExtraction(outline: outline, region: filled, cellCount: n)
+        var result = MaskExtraction(outline: outline, region: filled, cellCount: n)
+        result.maskCells = binary.count
+        result.componentCount = componentCount(binary)
+        result.componentCells = comp.count
+        result.outlineCoverage = Float(PolygonBuilder.area(outline)) / Float(n)
+        if holeMinCells > 0 {
+            let holeMasks = holeRegions(component: comp, filled: filled)
+            for hole in holeMasks {
+                guard hole.count >= holeMinCells else {
+                    result.droppedHoles += 1
+                    continue
+                }
+                let contour = traceContour(hole)
+                guard contour.count >= 3 else {
+                    result.droppedHoles += 1
+                    continue
+                }
+                let simplified = simplifyToRange(contour, tolerance: holeTolerance, minVertices: 3, maxVertices: holeMaxVertices)
+                if simplified.count >= 3, PolygonBuilder.area(simplified) > 0 {
+                    result.holes.append(simplified)
+                } else {
+                    result.droppedHoles += 1
+                }
+            }
+        }
+        return result
+    }
+
+    // MARK: Components / holes (v5)
+
+    /// Number of 4-connected components of the set cells.
+    public static func componentCount(_ mask: BinaryMask) -> Int {
+        var seen = BinaryMask(width: mask.width, height: mask.height)
+        var count = 0
+        for i in 0..<mask.cells.count where mask.cells[i] && !seen.cells[i] {
+            count += 1
+            var stack = [i]
+            seen.cells[i] = true
+            while let j = stack.popLast() {
+                let x = j % mask.width
+                let y = j / mask.width
+                if x > 0 { push(j - 1, mask: mask, seen: &seen, stack: &stack) }
+                if x < mask.width - 1 { push(j + 1, mask: mask, seen: &seen, stack: &stack) }
+                if y > 0 { push(j - mask.width, mask: mask, seen: &seen, stack: &stack) }
+                if y < mask.height - 1 { push(j + mask.width, mask: mask, seen: &seen, stack: &stack) }
+            }
+        }
+        return count
+    }
+
+    /// Holes of a component = cells set in `filled` (= `fillHoles(component)`) but not in
+    /// `component`, one mask per 4-connected hole.
+    public static func holeRegions(component: BinaryMask, filled: BinaryMask) -> [BinaryMask] {
+        let w = component.width
+        let h = component.height
+        guard filled.width == w, filled.height == h else { return [] }
+        let holeCells = BinaryMask(width: w, height: h, cells: zip(filled.cells, component.cells).map { $0 && !$1 })
+        var taken = BinaryMask(width: w, height: h)
+        var holes: [BinaryMask] = []
+        for i in 0..<holeCells.cells.count where holeCells.cells[i] && !taken.cells[i] {
+            let hole = self.component(of: holeCells, atX: i % w, y: i / w)
+            for j in 0..<hole.cells.count where hole.cells[j] { taken.cells[j] = true }
+            holes.append(hole)
+        }
+        return holes
     }
 }

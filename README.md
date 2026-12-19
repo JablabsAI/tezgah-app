@@ -160,6 +160,14 @@ Kodda firma adı, numara, renk ya da fiyat yoktur; hepsi aşağıdaki dosyalarda
    - Hatalı bir ürün (eksik `id`/`brand`/`name`/`texture`, yanlış tip, tekrarlanan `id`, dokusu olmayan) atlanır ve
      Console'da (kategori "Catalog") yazılır; diğer ürünler görünür. Hiç geçerli ürün yoksa uygulama hata ekranı gösterir.
    - Doku: kare, dikişsiz (tekrarlanabilir) JPEG, en az ~1000 px önerilir; logo/yazı olmamalı.
+   - İsteğe bağlı (v5): `"finish": "polished" | "honed" | "leather"` (cilalı / mat / deri: parlaklık; bilinmeyen değer
+     yok sayılır, ürün düşmez) ve `"normal_texture": "<dosya>"` (okunur ama bu sürümde çizimde kullanılmaz).
+
+   **Katalog kalitesi (görüntü kalitesini en çok bu belirler).** Demo dokular ürün kartı fotoğrafı: 473–1012 px /
+   60 cm = 0,8–1,7 px/mm. Telefon 30–50 cm'den bakınca ekranda ≈2–3 px/mm gerekir; düşük çözünürlükte taş yakında
+   bulanık, uzakta tekrar deseni belirgin olur. Firmanın getirmesi önerilen: gerçek levha taraması/fotoğrafı,
+   ≥4096 px (en çok 4096; uygulama mipmap üretir), en az 120 cm kenarı kapsayan (`texture_size_cm` = gerçek kenar),
+   dikişsiz ya da aynalanabilir, düz ve gölgesiz ışıkta, renk düzeltilmiş (sRGB), parlama/yansıma içermeyen.
 4. **`Config/Brand.xcconfig`**: `BRAND_BUNDLE_ID` (firmaya özgü, ör. `com.firma.tezgahar`) ve
    `PRODUCT_DISPLAY_NAME` (ana ekranda görünen ad).
 5. **Uygulama ikonu**: `Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png` (1024×1024, şeffaflık yok).
@@ -183,6 +191,11 @@ python -I tools/make_brand_placeholders.py     # logo, AppIcon ve AccentColor ye
 2. Tezgahın köşelerine sırayla dokunun (L / U şekiller dahil, sınırsız nokta). "Geri al", "Sıfırla", "Bitti" (≥3 nokta).
    Ya da (modeller varsa) **"Tek dokunuşla seç"** → tezgahın üstüne bir kez dokunun: tezgah algılanır, maske kısa
    süre görünür, köşeler önerilir (düzenlenebilir; sonra "Bitti"). Algılanamazsa köşeleri elle işaretleyin.
+   v5: tek seçim yalnız o karede görünen kısmı bulur. Tezgahın görünmeyen kısmı için telefonu kaydırıp tekrar "Seç":
+   seçimler birleşir ("Geri al" birleşimi geri alır). Köşe işaretini sürükleyerek düzeltebilirsiniz. Seçilen
+   bölgedeki boşluklar (maskede tezgah olmayan yerler: lavabo, ocak, eşya olabilir) taş dışında kalır; uygulama
+   lavabo/ocak **tanımaz**, sadece maskedeki boşluğu kullanır. Eksik kalan açıklık için **"Hariç tut"**: köşelerine
+   dokunup "Deliği kapat" (kırmızı). Fiyat dış çerçevenin alanıyla hesaplanır (delikler düşülmez).
 3. "Bitti": taş köşelerin ortanca yüksekliğindeki tek yatay düzleme oturur (+2 mm), kenar bandı yok
    (`AppConfig.frontBandEnabled`, varsayılan kapalı). Doku taşın en uzun kenarına hizalı, aynalı tekrar (dikiş yok).
 4. Alttaki çekmecede taş şeridi + fiyat kartı + düğmeler. Çekmeceyi aşağı kaydırınca / tutamağa dokununca tek satıra
@@ -216,6 +229,12 @@ python -I tools/make_brand_placeholders.py     # logo, AppIcon ve AccentColor ye
 - Uygulama arka plana alınırsa kayıt durdurulup kaydedilmeye çalışılır.
 - Dokular aynalı tekrar eder (mirrorRepeat; dikiş çizgisi yok, simetri fark edilebilir); çok küçük kaynak görsellerde
   (≈500 px) tekrar deseni belirgin olabilir. En iyi sonuç için firma dikişsiz (seamless) ve büyük doku vermeli.
+- Kapsam teşhisi (v5): teşhis modunda "Maske" (ham maske), "Kontur" (sadeleşmiş kontur + nokta sayısı), "Poligon"
+  (son çokgenin canlı izdüşümü) ve "Oklüzyon kapalı" (yalnız teşhis; teşhis kapanınca geri açılır). Ayrıntı ve cihaz
+  adımları: `docs/REALISM_DIAGNOSIS.md`.
+- Taş hâlâ gerçek tezgahın üstüne çizilen ayrı bir yüzeydir (RealityKit PBR, ışık RealityKit ortam ışığından);
+  gerçek gölge/yansıma aktarımı yalnız gerçekçi fotoğrafta. Kamera görüntüsü üzerinde canlı ışık aktarımı
+  (Metal compositing) tasarım aşamasında, uygulanmadı.
 - Tek dokunuşla seçim (SAM) ilk kullanımda model yükleme nedeniyle birkaç saniye sürebilir; tek düzlem (dokunulan
   yüksekliğindeki yatay düzlem) varsayar; köşe önerisi her zaman elle düzeltilebilir, manuel çizim her zaman kullanılabilir.
 - Windows'ta yazıldı; ilk Mac derlemesinde doğrulanacak noktalar `docs/TODO_MAC.md`'de.

@@ -69,9 +69,32 @@ final class CatalogStore: ObservableObject {
         guard let url = textureURL(for: item) else { throw LoadError.textureNotFound(item.texture) }
         // TODO(mac): `TextureResource.load(contentsOf:)` is deprecated in iOS 18 (use the async
         // `TextureResource(contentsOf:)` there) but valid on iOS 17; check it decodes JPEG as sRGB color.
-        let texture = try TextureResource.load(contentsOf: url)
+        let texture: TextureResource
+        if AppConfig.textureExplicitMipmaps {
+            // v5: color semantic + full mipmap chain (less shimmer / blur at a distance).
+            // TODO(mac): `TextureResource.CreateOptions(semantic:)` + `mipmapsMode = .allocateAndGenerateAll` and
+            // `TextureResource.load(contentsOf:withName:options:)` (iOS 15+) compile; Console "Catalog" shows
+            // "mipmaps=N" > 1. If not, set AppConfig.textureExplicitMipmaps = false (v4 loading).
+            var options = TextureResource.CreateOptions(semantic: .color)
+            options.mipmapsMode = .allocateAndGenerateAll
+            texture = try TextureResource.load(contentsOf: url, withName: nil, options: options)
+        } else {
+            texture = try TextureResource.load(contentsOf: url)
+        }
+        logSharpness(item: item, texture: texture)
         textures[item.id] = texture
         return texture
+    }
+
+    /// v5 measurement (Console "Catalog"): texture pixels, px per mm on the countertop, mip levels.
+    private func logSharpness(item: CatalogItem, texture: TextureResource) {
+        let width = texture.width
+        let height = texture.height
+        let ppm = TextureScale.pixelsPerMillimeter(texturePixels: min(width, height), textureSizeCm: item.textureSizeCm)
+        let text = String(format: "%.2f", ppm)
+        let finishText = item.finish?.rawValue ?? "-"
+        // TODO(mac): `TextureResource.width / height / mipmapLevelCount` (iOS 15+) compile; remove the log line if not.
+        CatalogStore.logger.info("texture \(item.id, privacy: .public) \(width)x\(height) px, \(item.textureSizeCm) cm -> \(text, privacy: .public) px/mm, mipmaps=\(texture.mipmapLevelCount), finish=\(finishText, privacy: .public)")
     }
 
     private func makeThumbnails(for items: [CatalogItem]) -> [String: UIImage] {

@@ -14,10 +14,28 @@ final class DiagnosticsStore: ObservableObject {
     var lastTap = "-"
     /// Last one-tap selection: time, score, corners / rejection (set by the view model).
     var lastSam = "-"
+    /// v5: current outline / holes / union (set by the view model).
+    var lastGeometry = "-"
+
+    // v5 diagnostic views (only while diagnostics are on; never change the normal behaviour).
+    /// Raw SAM mask of the last selection (all components, frozen frame) + holes.
+    @Published var showsRawMask = false
+    /// Simplified contour of the last selection (frozen frame) + corner count.
+    @Published var showsContour = false
+    /// Current outline / holes projected into the live camera view every frame.
+    @Published var showsPolygon = false
+    /// Occlusion switched off (A/B test of hypothesis (d)); restored when diagnostics close.
+    @Published var suppressesOcclusion = false
 
     func setEnabled(_ enabled: Bool) {
         isEnabled = enabled
-        if !enabled { text = "" }
+        if !enabled {
+            text = ""
+            showsRawMask = false
+            showsContour = false
+            showsPolygon = false
+            suppressesOcclusion = false
+        }
     }
 
     func update(_ newText: String) {
@@ -116,7 +134,8 @@ enum ARDiagnostics {
         floor: FloorEvidence,
         rememberedY: Float?,
         lastTap: String,
-        lastSam: String
+        lastSam: String,
+        geometry: String = "-"
     ) -> String {
         let d = Strings.Diagnostics.self
         let lidar = hasLiDAR ? d.yes : d.no
@@ -140,6 +159,7 @@ enum ARDiagnostics {
         }
         lines.append(d.tap + ": " + lastTap)
         lines.append("SAM: " + lastSam)
+        lines.append(d.geometry + ": " + geometry)
         return lines.joined(separator: "\n")
     }
 }
@@ -155,6 +175,12 @@ enum SamDiagnostics {
         } else if let rejection = outcome.rejection {
             text += " | \(d.rejected) \(rejection)"
         }
+        // v5: mask cells, components, holes kept / dropped, contour coverage, plane area.
+        let coverage = String(format: "%.2f", Double(outcome.outlineCoverage))
+        let area = String(format: "%.2f", Double(outcome.areaM2))
+        text += "\n  \(d.maskCells) \(outcome.maskCells) | \(d.components) \(outcome.componentCount)"
+            + " | \(d.holes) \(outcome.holes.count) (-\(outcome.droppedHoles))"
+            + " | \(d.contour) \(outcome.outline.count) \(d.points), \(d.coverage) \(coverage) | \(area) m²"
         return text
     }
 }

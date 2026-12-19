@@ -28,6 +28,8 @@ struct RealisticPhotoInput: @unchecked Sendable {
     let maskToImage: Affine2D?
     /// Global stone brightness factor (ARKit ambient light estimate), 1 = unchanged.
     let exposure: Float
+    /// v5: holes of the stone (image pixels, y down) left as camera image.
+    var holePolygons: [[Point2]] = []
 }
 
 /// Result screen content: the unchanged camera image and the composite (both upright).
@@ -63,7 +65,9 @@ enum RealisticPhotoRenderer {
         let camera = CIImage(cvPixelBuffer: input.pixelBuffer)
 
         // 1) Countertop mask: outline (antialiased) ∩ object-aware SAM region.
-        guard var mask = polygonMask(input.plan.imagePolygon, width: input.width, height: input.height) else {
+        guard var mask = polygonMask(
+            input.plan.imagePolygon, holes: input.holePolygons, width: input.width, height: input.height
+        ) else {
             throw RealisticPhotoError.mask
         }
         if let region = input.samRegion, let maskToImage = input.maskToImage,
@@ -157,8 +161,9 @@ enum RealisticPhotoRenderer {
 
     // MARK: Masks
 
-    /// Countertop outline (image pixels, y down) filled white on black, image size, no color management.
-    private static func polygonMask(_ polygon: [Point2], width: Int, height: Int) -> CIImage? {
+    /// Countertop outline (image pixels, y down) filled white on black, holes black again (v5), image
+    /// size, no color management.
+    private static func polygonMask(_ polygon: [Point2], holes: [[Point2]], width: Int, height: Int) -> CIImage? {
         guard polygon.count >= 3, width > 0, height > 0 else { return nil }
         guard let cg = CGContext(
             data: nil,
@@ -179,6 +184,14 @@ enum RealisticPhotoRenderer {
         cg.addPath(path)
         cg.setFillColor(gray: 1, alpha: 1)
         cg.fillPath()
+        cg.setFillColor(gray: 0, alpha: 1)
+        for hole in holes where hole.count >= 3 {
+            let holePath = CGMutablePath()
+            holePath.addLines(between: hole.map { CGPoint(x: CGFloat($0.x), y: h - CGFloat($0.y)) })
+            holePath.closeSubpath()
+            cg.addPath(holePath)
+            cg.fillPath()
+        }
         guard let image = cg.makeImage() else { return nil }
         return CIImage(cgImage: image, options: [.colorSpace: NSNull()])
     }

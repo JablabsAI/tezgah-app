@@ -35,6 +35,51 @@ enum SamOverlayRenderer {
         }
     }
 
+    /// v5 diagnostics: simplified contour (corners as dots, count at the first corner) and the kept
+    /// holes (red) of a selection, mask cells -> view points, view-sized image.
+    static func makeContourImage(
+        outline: [Point2],
+        holes: [[Point2]],
+        maskToView t: Affine2D,
+        viewSize: CGSize,
+        color: UIColor
+    ) -> UIImage? {
+        guard viewSize.width > 0, viewSize.height > 0, outline.count >= 2 else { return nil }
+        let format = UIGraphicsImageRendererFormat.preferred() // device scale: thin lines stay sharp
+        format.opaque = false
+        func view(_ p: Point2) -> CGPoint {
+            let v = t.apply(p)
+            return CGPoint(x: CGFloat(v.x), y: CGFloat(v.y))
+        }
+        return UIGraphicsImageRenderer(size: viewSize, format: format).image { context in
+            let cg = context.cgContext
+            func stroke(_ ring: [Point2], _ strokeColor: UIColor) {
+                guard ring.count >= 2 else { return }
+                let path = UIBezierPath()
+                path.move(to: view(ring[0]))
+                for p in ring.dropFirst() { path.addLine(to: view(p)) }
+                path.close()
+                path.lineWidth = 3
+                strokeColor.setStroke()
+                path.stroke()
+                for p in ring {
+                    let c = view(p)
+                    cg.setFillColor(strokeColor.cgColor)
+                    cg.fillEllipse(in: CGRect(x: c.x - 5, y: c.y - 5, width: 10, height: 10))
+                }
+            }
+            stroke(outline, color)
+            for hole in holes { stroke(hole, .systemRed) }
+            let label = "\(outline.count)" as NSString
+            let first = view(outline[0])
+            label.draw(at: CGPoint(x: first.x + 8, y: first.y - 22), withAttributes: [
+                .font: UIFont.monospacedDigitSystemFont(ofSize: 16, weight: .bold),
+                .foregroundColor: UIColor.white,
+                .backgroundColor: UIColor.black.withAlphaComponent(0.6),
+            ])
+        }
+    }
+
     /// Mask cells -> RGBA bitmap (premultiplied), set cells in `color` at `alpha`, others clear.
     private static func maskBitmap(region: BinaryMask, color: UIColor, alpha: CGFloat) -> CGImage? {
         var red: CGFloat = 0

@@ -185,3 +185,35 @@
   SAM fotoğrafta tezgah yerine eşyayı seçerse kapsama kontrolü düşürür (eşyalar o zaman taşın altında kalır);
   high-res kare + SAM encode ile fotoğraf 1-2 sn sürebilir. Kalan: kenar bazında bant seçimi, canlı AR'da ışık tahmini
   ile renk uyarlama (abartmamak için yapılmadı).
+
+## 2026-12-19 — v5: kapsam teşhisi + delikler + çoklu seçim (ios-ajani, Windows; derlenmedi, cihazda çalıştırılmadı)
+
+- **Görev değişti (ürün sahibi eki):** önce kanıt; compositor varsayılan yapılmaz. Teşhis: `docs/REALISM_DIAGNOSIS.md`
+  (her madde "Doğrulandı (dosya:satır)" / "Hipotez (cihaz testi)"; kısmi kaplama için (a) maske, (b) sadeleştirme,
+  (c) izdüşüm, (d) oklüzyon, (e) kadraj dışı, (f) manuel ayrı ayrı; ölçümler: demo dokular 0,79–1,69 px/mm, PBR değerleri,
+  environmentTexturing/lightEstimation kullanımı; RealityKit vs Metal compositing karşılaştırması).
+- **Doğrulanan:** `finish()` tek düz poligon; `buildCounter` bant yeteneği var ama v4'te kapalı (videodaki bant v3);
+  `MaskOps.extract` tek bileşen + `fillHoles` + 4…12 köşe; SAM tek kare (kadraj dışı tezgah poligona giremez, (e)).
+- **Yapılan (hepsi AppConfig bayrağıyla geri alınır):** SAM delikleri korunur (`samKeepsHoles`), çoklu seçim düzlemde
+  birleşir (`samMultiRegion`, TezgahCore `RegionUnion`), köşe sürükleme (`cornerDragEnabled`, `PolygonEditing`),
+  "Hariç tut" elle delik (`excludeEnabled`), delikli ear-clipping (`PolygonHoles.swift`, köprü yöntemi), `buildCounter(holes:)`,
+  gerçekçi fotoğrafta delikler (`photoUsesHoles`), katalog `finish` / `normal_texture` (normal map çizilmez) +
+  `StoneMaterialParameters` (`useCatalogFinish`), mipmap'li doku + Console px/mm (`textureExplicitMipmaps`).
+  "Geri al" adım yığını (köşe / delik / birleşim / köşe taşıma). Teşhis görünümleri: Maske, Kontur, Poligon,
+  Oklüzyon kapalı (yalnız teşhis; kapanınca geri açılır) + SAM/geometri satırları.
+- **Yapılmayan:** canlı Metal compositing (tasarım + risk, teşhis belgesi bölüm 5), kenar bazında ön yüz, otomatik
+  lavabo/ocak tanıma (yok; UI "boşluk" der), normal map çizimi. CLAUDE.md (iOS) akış/teşhis bölümü güncellenmeli
+  (ana oturum; öneri: 3b "Kapsam" maddesi = bu girdinin "Yapılan" satırı).
+- **Testler:** yeni `CoverageV5Tests` (18; delikli üçgenleme, buildCounter delik filtreleri, MaskOps delik/bileşen/
+  kontur oranı, birleşim, köşe taşıma, SAM delikleri düzlemde, UV ölçeği, finish eşlemesi, px/mm). Beklenen değerler
+  `D:\tezgah-app\qa-scratch\v5_holes.py` (üçgenleme aynası: 8/14/10/7 üçgen, alanlar 12 / 1,36 / 2,44 / 14,5) ve
+  `v5_expected.py` (0,019552 m², 0,855, 1,1741, 0,5841, 0,0361, 20591/21000, 1,6867 px/mm). Windows'ta `swift test`
+  ÇALIŞTIRILAMADI.
+- **Kontrol:** `python -I tools/static_check.py` geçti; TODO_MAC.md ↔ kod birebir (script; eski satır numaraları
+  güncellendi); değişen Swift dosyaları derleyici gözüyle okundu; v4 dosyaları (PlacedPanelView, RealisticPhotoView,
+  RealisticPhotoRenderer, CounterMeshFactory) yeniden gözden geçirildi, yeni hata bulunmadı.
+- **TODO(mac): 42** (36 Swift + 4 project.yml + 2 fetch_models.sh; +4: CreateOptions/mipmap, TextureResource boyut
+  özellikleri, gesture delegate izolasyonu, `disablePersonOcclusion`).
+- **Risk:** birleşim 5 mm ızgarada yarım hücre (≈2,5 mm) içeri çeker; kesişen kontur (dar parçalar) "Çizgiler
+  kesişiyor" verebilir; nesne deliği (kettle) başka açıdan bakınca arkasında eski tezgah görünür (görüntü izdüşümü);
+  pan jesti köşe yakınındaki dokunuşu sürükleme sayabilir (44 pt); `disablePersonOcclusion` adı doğrulanmadı.

@@ -16,6 +16,10 @@ enum Strings {
         static let whiteSurfaceTip = "Beyaz veya parlak tezgahlarda üzerine bir kitap, havlu ya da gazete koyup telefonu yavaşça gezdir."
         /// Once after coaching (AR uses the normal wide camera; there is no 0.5x in AR).
         static let stepBack = "Tezgahın tamamını görmek için bir adım geri çekil"
+        /// v5 "Hariç tut": a hole drawn by hand.
+        static let excluding = "Taş olmayacak alanın (lavabo, ocak) köşelerine dokun, sonra “Deliği kapat”"
+        static let excludeNeedsOutline = "Önce tezgahın köşelerini işaretle"
+        static let holeInvalid = "Delik tezgahın içinde olmalı ve çizgileri kesişmemeli"
 
         /// Tap rejected by the surface filter (shown briefly).
         static func wrongSurface(_ rejection: SurfaceRejection) -> String {
@@ -50,7 +54,17 @@ enum Strings {
         static let tapOnce = "Tezgahın üstüne bir kez dokun"
         static let detecting = "Tezgah algılanıyor…"
         static let failed = "Algılanamadı, köşeleri elle işaretle"
-        static let cornersReady = "Köşeler hazır. Gerekirse düzelt, sonra “Bitti”ye bas."
+        static let cornersReady = "Köşeler hazır. Gerekirse köşeyi sürükleyerek düzelt, sonra “Bitti”ye bas."
+        /// v5: a further selection was merged with the outline.
+        static func merged(corners: Int) -> String {
+            "Seçim eklendi (\(corners) köşe). Görünmeyen kısım için telefonu kaydırıp tekrar “Seç”."
+        }
+        /// v5: the selections do not touch; only the biggest piece is used.
+        static let separatePieces = "Seçimler birbirine değmiyor; en büyük parça kullanıldı."
+        /// v5: holes kept. Honest: gaps in the mask, not a recognized sink / cooktop.
+        static func holesKept(_ count: Int) -> String {
+            "\(count) boşluk taş dışında bırakıldı (lavabo, ocak ya da eşya olabilir). Yanlışsa “Sıfırla”."
+        }
     }
 
     enum Button {
@@ -71,6 +85,8 @@ enum Strings {
         static let whatsapp = "WhatsApp'tan Teklif Al"
         static let openSettings = "Ayarları Aç"
         static let retry = "Tekrar dene"
+        static let exclude = "Hariç tut"
+        static let excludeDone = "Deliği kapat"
     }
 
     enum Quote {
@@ -174,6 +190,21 @@ enum Strings {
         static let score = "skor"
         static let corners = "köşe"
         static let failed = "hata"
+        // v5 coverage diagnostics.
+        static let geometry = "geometri"
+        static let maskCells = "maske hücre"
+        static let components = "bileşen"
+        static let holes = "delik"
+        static let contour = "kontur"
+        static let points = "nokta"
+        static let coverage = "kontur/maske"
+        static let pieces = "parça"
+        static let union = "birleşim"
+        static let toggleMask = "Maske"
+        static let toggleContour = "Kontur"
+        static let togglePolygon = "Poligon"
+        static let toggleOcclusion = "Oklüzyon kapalı"
+        static let frozenFrameNote = "Maske/kontur: son seçimin karesi (kamera oynayınca kayar)"
     }
 
     enum Accessibility {

@@ -255,7 +255,8 @@ final class ARSessionManager: ObservableObject {
                 floor: context.floor,
                 rememberedY: rememberedCounterY,
                 lastTap: diagnostics.lastTap,
-                lastSam: diagnostics.lastSam
+                lastSam: diagnostics.lastSam,
+                geometry: diagnostics.lastGeometry
             ))
         }
 
@@ -299,6 +300,7 @@ final class ARSessionManager: ObservableObject {
             lastTableCheck = 0
         } else {
             arView.debugOptions = []
+            setOcclusionSuppressed(false)
         }
     }
 
@@ -608,11 +610,27 @@ final class ARSessionManager: ObservableObject {
 
     // MARK: Drawing markers
 
-    /// Shows corner markers and the lines between them (closing line when `closed`).
-    func showDrawing(points: [SIMD3<Float>], color: UIColor, closed: Bool) {
+    /// Shows corner markers and the lines between them (closing line when `closed`); v5: closed hole
+    /// outlines and the hole being drawn ("Hariç tut") in `holeColor`.
+    func showDrawing(
+        points: [SIMD3<Float>],
+        color: UIColor,
+        closed: Bool,
+        holes: [[SIMD3<Float>]] = [],
+        pendingHole: [SIMD3<Float>] = [],
+        holeColor: UIColor = .systemRed
+    ) {
         clearDrawing()
+        addPolyline(points, material: UnlitMaterial(color: color), closed: closed)
+        let holeMaterial = UnlitMaterial(color: holeColor)
+        for hole in holes {
+            addPolyline(hole, material: holeMaterial, closed: true)
+        }
+        addPolyline(pendingHole, material: holeMaterial, closed: false)
+    }
+
+    private func addPolyline(_ points: [SIMD3<Float>], material: UnlitMaterial, closed: Bool) {
         guard !points.isEmpty else { return }
-        let material = UnlitMaterial(color: color)
         let sphere = MeshResource.generateSphere(radius: AppConfig.markerRadius)
         // With scene occlusion the (noisy) counter mesh would hide the thin lines: lift them like the stone.
         let lift = SIMD3<Float>(0, isSceneOcclusionActive ? AppConfig.occlusionSurfaceOffset : 0, 0)
@@ -631,6 +649,38 @@ final class ARSessionManager: ObservableObject {
         if closed, lifted.count >= 3, let first = lifted.first, let last = lifted.last,
            let line = makeLine(from: last, to: first, material: material) {
             drawingAnchor.addChild(line)
+        }
+    }
+
+    /// v5 corner drag: where the camera ray through a screen point meets the horizontal plane y = `planeY`.
+    func worldPoint(through point: CGPoint, planeY: Float) -> SIMD3<Float>? {
+        guard let ray = arView.ray(through: point) else { return nil }
+        return CounterHeight.intersect(
+            origin: ray.origin,
+            direction: ray.direction,
+            planeY: planeY,
+            maxDistance: AppConfig.fallbackMaxDistance
+        )
+    }
+
+    // MARK: Diagnostics: occlusion A/B (v5)
+
+    /// Diagnostics only: switches scene occlusion (LiDAR) and people occlusion off / back on, to see
+    /// whether occlusion hides part of the stone. Restored when diagnostics close; never persisted.
+    // TODO(mac): `ARView.RenderOptions.disablePersonOcclusion` compiles (iOS 13.4+); with "Oklüzyon kapalı" a
+    // hand over the stone is no longer in front of it, and on a LiDAR device cups on the counter are covered.
+    func setOcclusionSuppressed(_ suppressed: Bool) {
+        if isSceneOcclusionActive {
+            if suppressed {
+                arView.environment.sceneUnderstanding.options.remove(.occlusion)
+            } else {
+                arView.environment.sceneUnderstanding.options.insert(.occlusion)
+            }
+        }
+        if suppressed {
+            arView.renderOptions.insert(.disablePersonOcclusion)
+        } else {
+            arView.renderOptions.remove(.disablePersonOcclusion)
         }
     }
 

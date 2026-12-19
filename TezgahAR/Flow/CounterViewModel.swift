@@ -17,6 +17,9 @@ struct EdgeLabel: Identifiable, Equatable {
 @MainActor
 final class EdgeLabelStore: ObservableObject {
     @Published var labels: [EdgeLabel] = []
+    /// v5 diagnostics "Poligon": current outline / holes projected into the view (nil = behind / off view).
+    @Published var debugOutline: [CGPoint?] = []
+    @Published var debugHoles: [[CGPoint?]] = []
 }
 
 /// Main flow: draw outline -> place stone -> pick stone -> measure / price -> share / quote.
@@ -67,6 +70,12 @@ final class CounterViewModel: ObservableObject {
     @Published private(set) var isMeasurementApproximate = true
     /// Realistic photo result (v4): presented full screen (before / after, save, share).
     @Published var realisticPhoto: RealisticPhoto?
+    /// v5 "Hariç tut": taps add corners of a hole instead of the outline.
+    @Published private(set) var isExcluding = false
+    /// v5 diagnostics: raw mask (all components) and simplified contour + holes of the last selection
+    /// (view-sized, frozen frame of that selection).
+    @Published private(set) var samDebugMask: UIImage?
+    @Published private(set) var samDebugContour: UIImage?
     /// The realistic photo is being made (progress overlay).
     @Published private(set) var isPreparingPhoto = false
 
@@ -92,6 +101,24 @@ final class CounterViewModel: ObservableObject {
     private var outline: [Point2] = []
     /// Texture placement of the placed stone (shared with the realistic photo).
     private var textureFrame: TextureFrame = .identity
+    /// v5: holes (world, countertop height) from one-tap selections and "Hariç tut".
+    private var holePoints: [[SIMD3<Float>]] = []
+    /// Corners of the hole being drawn ("Hariç tut").
+    private var excludePoints: [SIMD3<Float>] = []
+    /// Placed stone: hole input (anchor-local) and the holes the mesh really has (`validHoles`).
+    private var localHoles: [[Point2]] = []
+    private var placedHoles: [[Point2]] = []
+    /// Drawing edits in order, so "Geri al" undoes a merge / hole / corner move as one step.
+    private enum EditStep {
+        case corner
+        case hole
+        case replaceOutline(points: [SIMD3<Float>], qualities: [HitQuality], holes: [[SIMD3<Float>]])
+        case moveCorner(index: Int, from: SIMD3<Float>)
+    }
+    private var editSteps: [EditStep] = []
+    /// Corner being dragged (v5) and where it started.
+    private var dragIndex: Int?
+    private var dragStart: SIMD3<Float>?
     /// "Step back" tip shown once after coaching (v4).
     private var didShowStepBackTip = false
     private var lastLabelUpdate: CFTimeInterval = 0
@@ -129,8 +156,13 @@ final class CounterViewModel: ObservableObject {
     }
 
     var hasLiDAR: Bool { session.hasLiDAR }
-    var canFinish: Bool { phase == .drawing && pointCount >= 3 && samState == .idle }
-    var canUndo: Bool { phase == .placed || pointCount > 0 }
+    var canFinish: Bool { phase == .drawing && pointCount >= 3 && samState == .idle && !isExcluding }
+    var canUndo: Bool { phase == .placed || pointCount > 0 || isExcluding || !holePoints.isEmpty }
+    /// "Hariç tut" button: shown in the drawing phase, usable once an outline exists.
+    var isExcludeAvailable: Bool { AppConfig.excludeEnabled && phase == .drawing }
+    var canToggleExclude: Bool {
+        isExcludeAvailable && samState == .idle && !recorder.isRecording && (isExcluding || pointCount >= 3)
+    }
     /// A one-tap selection is running (other drawing buttons wait).
     var isSamBusy: Bool { samState != .idle }
     /// "Tek dokunuşla seç" can be pressed: models ready, drawing, a horizontal surface is known.
@@ -152,9 +184,14 @@ final class CounterViewModel: ObservableObject {
         case .idle:
             break
         }
+        if isExcluding {
+            addExcludePoint(at: point)
+            return
+        }
         guard let hit = acceptedHit(at: point) else { return }
         worldPoints.append(hit.position)
         pointQualities.append(hit.quality)
+        editSteps.append(.corner)
         pointCount = worldPoints.count
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         redrawMarkers()
@@ -190,15 +227,37 @@ final class CounterViewModel: ObservableObject {
         }
     }
 
-    /// Drawing: removes the last corner. Placed: back to editing the corners.
+    /// Drawing: undoes the last edit (corner, hole, merged selection, corner move; "Hariç tut": its
+    /// last corner). Placed: back to editing the corners (holes kept).
     func undo() {
         if samState != .idle { cancelSam() }
         switch phase {
         case .drawing:
-            guard !worldPoints.isEmpty else { return }
-            worldPoints.removeLast()
-            if !pointQualities.isEmpty { pointQualities.removeLast() }
+            if isExcluding {
+                if excludePoints.isEmpty {
+                    isExcluding = false
+                } else {
+                    excludePoints.removeLast()
+                }
+                redrawMarkers()
+                return
+            }
+            switch editSteps.popLast() {
+            case .corner, nil:
+                guard !worldPoints.isEmpty else { return }
+                worldPoints.removeLast()
+                if !pointQualities.isEmpty { pointQualities.removeLast() }
+            case .hole:
+                if !holePoints.isEmpty { holePoints.removeLast() }
+            case .replaceOutline(let points, let qualities, let holes):
+                worldPoints = points
+                pointQualities = qualities
+                holePoints = holes
+            case .moveCorner(let index, let from):
+                if worldPoints.indices.contains(index) { worldPoints[index] = from }
+            }
             pointCount = worldPoints.count
+            updateGeometryDiagnostics()
             redrawMarkers()
         case .placed:
             session.removeCounter()
@@ -215,6 +274,15 @@ final class CounterViewModel: ObservableObject {
         session.resetCounterHeight()
         worldPoints.removeAll()
         pointQualities.removeAll()
+        holePoints.removeAll()
+        excludePoints.removeAll()
+        isExcluding = false
+        editSteps.removeAll()
+        dragIndex = nil
+        dragStart = nil
+        samDebugMask = nil
+        samDebugContour = nil
+        session.diagnostics.lastGeometry = "-"
         pointCount = 0
         clearPlacement()
         phase = .drawing
@@ -229,13 +297,129 @@ final class CounterViewModel: ObservableObject {
         localPoints = []
         viewer = nil
         outline = []
+        localHoles = []
+        placedHoles = []
         textureFrame = .identity
         measurement = nil
         estimate = nil
     }
 
     private func redrawMarkers() {
-        session.showDrawing(points: worldPoints, color: theme.accentUIColor, closed: worldPoints.count >= 3)
+        session.showDrawing(
+            points: worldPoints,
+            color: theme.accentUIColor,
+            closed: worldPoints.count >= 3,
+            holes: holePoints,
+            pendingHole: excludePoints
+        )
+    }
+
+    // MARK: Holes ("Hariç tut", v5)
+
+    /// Starts a hand-drawn hole, or closes the one being drawn (>= 3 corners inside the outline).
+    func toggleExclude() {
+        guard canToggleExclude else {
+            if isExcludeAvailable, pointCount < 3 { toast = Strings.Hint.excludeNeedsOutline }
+            return
+        }
+        if !isExcluding {
+            if samState != .idle { cancelSam() }
+            isExcluding = true
+            excludePoints = []
+            showToast(Strings.Hint.excluding, seconds: AppConfig.surfaceTipToastDuration)
+            redrawMarkers()
+            return
+        }
+        defer {
+            isExcluding = false
+            excludePoints = []
+            redrawMarkers()
+        }
+        guard excludePoints.count >= 3, let planeY = PolygonBuilder.planeHeight(worldPoints.map { $0.y }),
+              let first = worldPoints.first else {
+            if !excludePoints.isEmpty { toast = Strings.Hint.holeInvalid }
+            return
+        }
+        let origin = SIMD3<Float>(first.x, planeY, first.z)
+        let outline2D = PolygonBuilder.projectToHorizontalPlane(worldPoints, origin: origin)
+        let hole2D = PolygonBuilder.projectToHorizontalPlane(excludePoints, origin: origin)
+        guard !PolygonBuilder.validHoles([hole2D], in: outline2D).isEmpty else {
+            toast = Strings.Hint.holeInvalid
+            UINotificationFeedbackGenerator().notificationOccurred(.warning)
+            return
+        }
+        holePoints.append(excludePoints.map { SIMD3<Float>($0.x, planeY, $0.z) })
+        editSteps.append(.hole)
+        updateGeometryDiagnostics()
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+    }
+
+    /// A tap while drawing a hole: same fallback chain as corners.
+    private func addExcludePoint(at point: CGPoint) {
+        guard let hit = acceptedHit(at: point) else { return }
+        excludePoints.append(hit.position)
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        redrawMarkers()
+    }
+
+    // MARK: Corner drag (v5)
+
+    /// Screen positions of the corners (nil = behind the camera / off view).
+    private func screenCorners() -> [Point2?] {
+        worldPoints.map { p in session.screenPoint(for: p).map { Point2(Float($0.x), Float($0.y)) } }
+    }
+
+    /// The pan gesture may start only on a corner (elsewhere taps / panning stay untouched).
+    func canDragCorner(at point: CGPoint) -> Bool {
+        guard AppConfig.cornerDragEnabled, phase == .drawing, samState == .idle, !isExcluding,
+              !recorder.isRecording, !worldPoints.isEmpty else { return false }
+        return PolygonEditing.nearestCorner(
+            screenCorners(), to: Point2(Float(point.x), Float(point.y)), maxDistance: AppConfig.cornerDragRadius
+        ) != nil
+    }
+
+    func handleDrag(state: UIGestureRecognizer.State, at point: CGPoint) {
+        switch state {
+        case .began:
+            guard canDragCorner(at: point), let index = PolygonEditing.nearestCorner(
+                screenCorners(), to: Point2(Float(point.x), Float(point.y)), maxDistance: AppConfig.cornerDragRadius
+            ) else { return }
+            dragIndex = index
+            dragStart = worldPoints[index]
+            UISelectionFeedbackGenerator().selectionChanged()
+        case .changed:
+            guard let index = dragIndex, worldPoints.indices.contains(index) else { return }
+            let y = worldPoints[index].y
+            guard let world = session.worldPoint(through: point, planeY: y) else { return }
+            let outline2D = worldPoints.map { Point2($0.x, $0.z) }
+            guard PolygonEditing.moveCorner(outline2D, index: index, to: Point2(world.x, world.z)) != nil else { return }
+            worldPoints[index] = SIMD3<Float>(world.x, y, world.z)
+            redrawMarkers()
+        default:
+            if let index = dragIndex, let start = dragStart, worldPoints.indices.contains(index),
+               worldPoints[index] != start {
+                editSteps.append(.moveCorner(index: index, from: start))
+                updateGeometryDiagnostics()
+            }
+            dragIndex = nil
+            dragStart = nil
+        }
+    }
+
+    /// Diagnostics line "geometri": corners, holes, outline area on the plane.
+    private func updateGeometryDiagnostics(placedArea: Double? = nil, keptHoles: Int? = nil) {
+        let d = Strings.Diagnostics.self
+        let local = worldPoints.map { Point2($0.x, $0.z) }
+        let area = placedArea ?? PolygonBuilder.area(local)
+        var text = "\(worldPoints.count) \(d.corners), \(String(format: "%.2f", area)) m², \(d.holes) \(holePoints.count)"
+        if let keptHoles { text += " (\(keptHoles) mesh)" }
+        session.diagnostics.lastGeometry = text
+    }
+
+    /// v5 diagnostics A/B: occlusion off / on (restored when diagnostics close).
+    func setOcclusionSuppressed(_ suppressed: Bool) {
+        session.diagnostics.suppressesOcclusion = suppressed
+        session.setOcclusionSuppressed(suppressed)
     }
 
     // MARK: One-tap selection (v3)
@@ -323,9 +507,22 @@ final class CounterViewModel: ObservableObject {
                         alpha: AppConfig.samMaskAlpha
                     )
                 }
+                // v5 diagnostics: raw mask (every component) + simplified contour / holes, frozen frame.
+                let rawMask = MaskOps.threshold(
+                    mask.logits, width: SamCoords.maskSize, height: SamCoords.maskSize, threshold: settings.maskThreshold
+                )
+                let debugMask = SamOverlayRenderer.makeImage(
+                    region: rawMask, maskToView: geometry.maskToView, viewSize: viewSize, color: .systemYellow, alpha: 0.4
+                )
+                let debugContour = SamOverlayRenderer.makeContourImage(
+                    outline: outcome.outline, holes: outcome.holeOutlines,
+                    maskToView: geometry.maskToView, viewSize: viewSize, color: color
+                )
                 let totalMs = SamLog.ms(since: started)
                 SamLog.logger.info("SAM contour \(pipelineMs) ms, total \(totalMs) ms, score \(mask.score), corners \(outcome.corners?.count ?? 0), source \(source.rawValue, privacy: .public)")
                 guard let self, generation == self.samGeneration else { return }
+                self.samDebugMask = debugMask
+                self.samDebugContour = debugContour
                 self.session.diagnostics.lastSam = SamDiagnostics.summary(
                     totalMs: totalMs, score: mask.score, outcome: outcome, source: source
                 )
@@ -353,16 +550,61 @@ final class CounterViewModel: ObservableObject {
             samFailed(reason: outcome.rejection.map { String(describing: $0) } ?? "no corners", recordDiagnostics: false)
             return
         }
-        // Corners replace the current outline; Geri al / Sıfırla / Bitti work as for manual corners.
+        // v4: corners replace the current outline. v5 (`samMultiRegion`): with an outline already there,
+        // both are merged on the countertop plane (one frame only sees part of a long countertop).
         // All lie on the tapped countertop height, so they share the tap's source / acceptance.
-        worldPoints = corners
-        pointQualities = Array(repeating: quality, count: corners.count)
-        pointCount = corners.count
+        let previous = EditStep.replaceOutline(points: worldPoints, qualities: pointQualities, holes: holePoints)
+        let wasApproximate = pointQualities.first { $0.isApproximate }
+        var newPoints = corners
+        var newHoles = outcome.holes
+        var message = Strings.Sam.cornersReady
+        if AppConfig.samMultiRegion, worldPoints.count >= 3,
+           let merged = mergeSelection(corners: corners, holes: outcome.holes) {
+            newPoints = merged.points
+            newHoles = merged.holes
+            message = merged.pieces > 1 ? Strings.Sam.separatePieces : Strings.Sam.merged(corners: newPoints.count)
+        }
+        worldPoints = newPoints
+        var qualities = Array(repeating: quality, count: newPoints.count)
+        if let wasApproximate, !qualities.isEmpty { qualities[0] = wasApproximate }
+        pointQualities = qualities
+        holePoints = newHoles
+        editSteps.append(previous)
+        pointCount = newPoints.count
+        updateGeometryDiagnostics()
         redrawMarkers()
         samTask = nil
         samState = .idle
-        toast = Strings.Sam.cornersReady
+        if !newHoles.isEmpty { message += " " + Strings.Sam.holesKept(newHoles.count) }
+        showToast(message, seconds: AppConfig.surfaceTipToastDuration)
         UINotificationFeedbackGenerator().notificationOccurred(.success)
+    }
+
+    /// Union of the current outline and a new selection (with all holes) on the countertop plane.
+    private func mergeSelection(
+        corners: [SIMD3<Float>],
+        holes: [[SIMD3<Float>]]
+    ) -> (points: [SIMD3<Float>], holes: [[SIMD3<Float>]], pieces: Int)? {
+        guard let first = worldPoints.first,
+              let planeY = PolygonBuilder.planeHeight(worldPoints.map { $0.y } + corners.map { $0.y }) else { return nil }
+        let origin = SIMD3<Float>(first.x, planeY, first.z)
+        func local(_ points: [SIMD3<Float>]) -> [Point2] {
+            PolygonBuilder.projectToHorizontalPlane(points, origin: origin)
+        }
+        func world(_ points: [Point2]) -> [SIMD3<Float>] {
+            points.map { SIMD3<Float>(origin.x + $0.x, planeY, origin.z + $0.y) }
+        }
+        guard let union = RegionUnion.union(
+            [local(worldPoints), local(corners)],
+            holes: (holePoints + holes).map(local),
+            cellSize: AppConfig.unionCellSize,
+            tolerance: AppConfig.unionTolerance,
+            maxVertices: AppConfig.unionMaxCorners
+        ) else { return nil }
+        let text = "\(Strings.Diagnostics.union): \(union.outline.count) \(Strings.Diagnostics.corners), "
+            + "\(Strings.Diagnostics.pieces) \(union.componentCount), \(Strings.Diagnostics.holes) \(union.holes.count)"
+        SamLog.logger.info("\(text, privacy: .public)")
+        return (world(union.outline), union.holes.map(world), union.componentCount)
     }
 
     private func samFailed(reason: String, recordDiagnostics: Bool = true) {
@@ -387,6 +629,7 @@ final class CounterViewModel: ObservableObject {
               let planeY = PolygonBuilder.planeHeight(worldPoints.map { $0.y }) else { return }
         let first = SIMD3<Float>(firstCorner.x, planeY, firstCorner.z)
         let local = PolygonBuilder.projectToHorizontalPlane(worldPoints, origin: first)
+        let holesLocal = holePoints.map { PolygonBuilder.projectToHorizontalPlane($0, origin: first) }
         let camera = session.cameraPosition
         let viewerPoint = Point2(camera.x - first.x, camera.z - first.z)
         let item = selectedItem ?? catalog.items.first
@@ -394,21 +637,26 @@ final class CounterViewModel: ObservableObject {
         do {
             let geometry = try PolygonBuilder.buildCounter(
                 points: local,
+                holes: holesLocal,
                 viewer: viewerPoint,
                 options: geometryOptions(for: item)
             )
             let texture = loadTexture(for: item)
-            let entity = try CounterMeshFactory.makeEntity(geometry: geometry, texture: texture)
+            let entity = try CounterMeshFactory.makeEntity(geometry: geometry, texture: texture, finish: item?.finish)
             session.placeCounter(entity, at: first)
             session.clearDrawing()
 
             origin = first
             localPoints = local
+            localHoles = holesLocal
+            placedHoles = geometry.holes
             viewer = viewerPoint
             outline = geometry.outline
             textureFrame = geometry.textureFrame
             selectedItem = item
+            // The slab is priced on the outline: a sink / cooktop cut-out is part of the slab.
             measurement = CounterMeasurement(polygon: geometry.outline)
+            updateGeometryDiagnostics(placedArea: PolygonBuilder.area(geometry.outline), keptHoles: geometry.holes.count)
             isMeasurementApproximate = CounterHeight.isMeasurementApproximate(
                 hasLiDAR: session.hasLiDAR,
                 hits: pointQualities
@@ -435,11 +683,12 @@ final class CounterViewModel: ObservableObject {
         do {
             let geometry = try PolygonBuilder.buildCounter(
                 points: localPoints,
+                holes: localHoles,
                 viewer: viewer,
                 options: geometryOptions(for: item)
             )
             let mesh = try CounterMeshFactory.makeMesh(from: geometry.combined)
-            let material = CounterMeshFactory.makeMaterial(texture: loadTexture(for: item))
+            let material = CounterMeshFactory.makeMaterial(texture: loadTexture(for: item), finish: item.finish)
             session.updateCounter(mesh: mesh, material: material)
         } catch {
             toast = Strings.Errors.meshFailed
@@ -529,6 +778,28 @@ final class CounterViewModel: ObservableObject {
         lastLabelUpdate = now
         let labels = computeLabels()
         if labels != labelStore.labels { labelStore.labels = labels }
+        updateDebugPolygon()
+    }
+
+    /// v5 diagnostics "Poligon": the outline / holes as they are now (drawing: corners; placed: the
+    /// mesh outline and its holes at the stone height), projected every label update.
+    private func updateDebugPolygon() {
+        guard session.diagnostics.isEnabled, session.diagnostics.showsPolygon else {
+            if !labelStore.debugOutline.isEmpty { labelStore.debugOutline = [] }
+            if !labelStore.debugHoles.isEmpty { labelStore.debugHoles = [] }
+            return
+        }
+        switch phase {
+        case .drawing:
+            labelStore.debugOutline = worldPoints.map { session.screenPoint(for: $0) }
+            labelStore.debugHoles = holePoints.map { hole in hole.map { session.screenPoint(for: $0) } }
+        case .placed:
+            guard let origin else { return }
+            let y = origin.y + session.surfaceOffset
+            func world(_ p: Point2) -> SIMD3<Float> { SIMD3<Float>(origin.x + p.x, y, origin.z + p.y) }
+            labelStore.debugOutline = outline.map { session.screenPoint(for: world($0)) }
+            labelStore.debugHoles = placedHoles.map { hole in hole.map { session.screenPoint(for: world($0)) } }
+        }
     }
 
     /// Once, when tracking first runs without coaching: AR has no 0.5x (world tracking uses the wide
@@ -713,6 +984,16 @@ final class CounterViewModel: ObservableObject {
         if AppConfig.photoUsesLightEstimate, let ambient = capture.ambientIntensity, ambient > 0 {
             exposure = min(max(ambient / 1000, AppConfig.photoExposureMin), AppConfig.photoExposureMax)
         }
+        // v5: holes stay camera image (only holes fully in front of the camera).
+        var holePixels: [[Point2]] = []
+        if AppConfig.photoUsesHoles {
+            for hole in placedHoles {
+                let pixels = hole.compactMap { p in
+                    capture.camera.project(Point3(origin.x + p.x, origin.y, origin.z + p.y), near: AppConfig.photoNearClip)?.pixel
+                }
+                if pixels.count == hole.count, pixels.count >= 3 { holePixels.append(pixels) }
+            }
+        }
         let input = RealisticPhotoInput(
             pixelBuffer: capture.pixelBuffer,
             width: capture.width,
@@ -723,7 +1004,8 @@ final class CounterViewModel: ObservableObject {
             textureSizeMeters: item.textureSizeMeters,
             samRegion: region,
             maskToImage: region == nil ? nil : maskToImage,
-            exposure: exposure
+            exposure: exposure,
+            holePolygons: holePixels
         )
         do {
             let photo = try await Task.detached(priority: .userInitiated) {

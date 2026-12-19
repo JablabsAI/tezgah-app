@@ -18,6 +18,11 @@ public struct CatalogItem: Codable, Equatable, Hashable, Identifiable {
     public let textureSizeCm: Double
     /// Optional own price per m²; nil = BrandConfig `default_price_per_m2`.
     public let pricePerM2: Double?
+    /// Optional surface finish ("polished" / "honed" / "leather", v5); nil = v4 material values.
+    /// Unknown text is ignored (nil), it does not drop the item.
+    public let finish: StoneFinish?
+    /// Optional normal map file name in `Textures/` (v5: read and checked, not rendered yet).
+    public let normalTexture: String?
 
     enum CodingKeys: String, CodingKey {
         case id
@@ -28,6 +33,8 @@ public struct CatalogItem: Codable, Equatable, Hashable, Identifiable {
         case texture
         case textureSizeCm = "texture_size_cm"
         case pricePerM2 = "price_per_m2"
+        case finish
+        case normalTexture = "normal_texture"
     }
 
     public init(
@@ -38,7 +45,9 @@ public struct CatalogItem: Codable, Equatable, Hashable, Identifiable {
         material: String = "",
         texture: String,
         textureSizeCm: Double = CatalogItem.defaultTextureSizeCm,
-        pricePerM2: Double? = nil
+        pricePerM2: Double? = nil,
+        finish: StoneFinish? = nil,
+        normalTexture: String? = nil
     ) {
         self.id = id
         self.brand = brand
@@ -48,6 +57,8 @@ public struct CatalogItem: Codable, Equatable, Hashable, Identifiable {
         self.texture = texture
         self.textureSizeCm = textureSizeCm
         self.pricePerM2 = pricePerM2
+        self.finish = finish
+        self.normalTexture = normalTexture
     }
 
     /// Lenient where a hand-edited catalog commonly differs (QA-9): `code` may be a number,
@@ -64,6 +75,9 @@ public struct CatalogItem: Codable, Equatable, Hashable, Identifiable {
         let size = try CatalogItem.decodeLenientNumber(c, .textureSizeCm) ?? CatalogItem.defaultTextureSizeCm
         textureSizeCm = size > 0 ? size : CatalogItem.defaultTextureSizeCm
         pricePerM2 = try CatalogItem.decodeLenientNumber(c, .pricePerM2)
+        finish = StoneFinish.parse(try? c.decodeIfPresent(String.self, forKey: .finish))
+        let normal = (try? c.decodeIfPresent(String.self, forKey: .normalTexture))?.trimmingCharacters(in: .whitespaces)
+        normalTexture = (normal?.isEmpty ?? true) ? nil : normal
     }
 
     /// String, or an integer / number written without quotes; nil when absent or null.

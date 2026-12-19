@@ -177,7 +177,9 @@ public struct CounterGeometry: Equatable {
     public let textureFrame: TextureFrame
     /// `frontEdges[i]` is true when edge outline[i] -> outline[i+1] got a front band.
     public let frontEdges: [Bool]
-    /// Top face (normal +y) at y = topOffset.
+    /// Holes kept by `PolygonBuilder.validHoles` (sink, cooktop, things on the counter), cleaned.
+    public let holes: [[Point2]]
+    /// Top face (normal +y) at y = topOffset, with the holes cut out.
     public let top: MeshData
     /// Vertical front edge band(s); empty when no viewer / bandHeight 0.
     public let band: MeshData
@@ -504,13 +506,22 @@ public enum PolygonBuilder {
     ///   counter-clockwise seen from +y; UV = `TextureFrame` coordinates / texture size, u along the
     ///   longest edge) and, when `viewer` is given and `bandHeight` > 0, a vertical band under every
     ///   front edge whose UVs continue the top face over the edge.
+    ///   - holes: hole outlines in the same space (v5); invalid ones are dropped (`validHoles`).
     public static func buildCounter(
         points: [Point2],
+        holes: [[Point2]] = [],
         viewer: Point2?,
         options: CounterGeometryOptions = CounterGeometryOptions()
     ) throws -> CounterGeometry {
         let outline = try validated(points)
-        let triangles = triangulate(outline)
+        var keptHoles = validHoles(holes, in: outline)
+        var triangulation = triangulate(outline: outline, holes: keptHoles)
+        if triangulation.indices.count < 3, !keptHoles.isEmpty {
+            // Bridging failed (should not happen for valid holes): the countertop without holes.
+            keptHoles = []
+            triangulation = triangulate(outline: outline, holes: [])
+        }
+        let triangles = triangulation.indices
         guard triangles.count >= 3 else { throw PolygonError.triangulationFailed }
 
         let tile = max(options.textureSizeMeters, 0.01)
@@ -519,7 +530,7 @@ public enum PolygonBuilder {
         let frame = TextureFrame.aligned(to: outline)
 
         var top = MeshData()
-        for p in outline {
+        for p in triangulation.points {
             top.positions.append(Point3(p.x, topY, p.y))
             top.normals.append(up)
             top.uvs.append(frame.uv(of: p, tileMeters: tile))
@@ -566,6 +577,8 @@ public enum PolygonBuilder {
             band.appendTriangle(base, base + 2, base + 3, facing: normal3)
         }
 
-        return CounterGeometry(outline: outline, textureFrame: frame, frontEdges: front, top: top, band: band)
+        return CounterGeometry(
+            outline: outline, textureFrame: frame, frontEdges: front, holes: keptHoles, top: top, band: band
+        )
     }
 }

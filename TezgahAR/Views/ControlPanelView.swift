@@ -13,17 +13,27 @@ struct ControlPanelView: View {
         case detecting
     }
 
+    /// "Hariç tut" button (v5): draw a hole by hand.
+    enum ExcludeMode: Equatable {
+        case hidden
+        case available(enabled: Bool)
+        /// Drawing a hole: the button closes it.
+        case active
+    }
+
     let phase: CounterViewModel.Phase
     let canUndo: Bool
     let canFinish: Bool
     let isBusy: Bool
     let samMode: SamMode
+    var excludeMode: ExcludeMode = .hidden
     var compact = false
     let onSam: () -> Void
     let onSamCancel: () -> Void
     let onUndo: () -> Void
     let onReset: () -> Void
     let onFinish: () -> Void
+    var onExclude: () -> Void = {}
     let onPhoto: () -> Void
     let onVideo: () -> Void
     let onWhatsApp: () -> Void
@@ -45,6 +55,7 @@ struct ControlPanelView: View {
                     .disabled(!canUndo || isBusy)
                 switch phase {
                 case .drawing:
+                    excludeButton
                     PanelButton(title: Strings.Button.done, systemImage: "checkmark", prominent: true, compact: compact,
                                 showsTitle: true, action: onFinish)
                         .disabled(!canFinish || isBusy)
@@ -68,6 +79,21 @@ struct ControlPanelView: View {
         }
         .padding(compact ? 6 : 10)
         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: compact ? 18 : 22, style: .continuous))
+    }
+
+    @ViewBuilder
+    private var excludeButton: some View {
+        switch excludeMode {
+        case .hidden:
+            EmptyView()
+        case .available(let enabled):
+            PanelButton(title: Strings.Button.exclude, systemImage: "scissors", compact: compact, action: onExclude)
+                .disabled(!enabled || isBusy)
+        case .active:
+            PanelButton(title: Strings.Button.excludeDone, systemImage: "checkmark.circle", prominent: true,
+                        compact: compact, action: onExclude)
+                .disabled(isBusy)
+        }
     }
 
     /// Compact layout puts the idle SAM button into the button row; only the cancel / progress row stays.
