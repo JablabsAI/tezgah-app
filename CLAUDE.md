@@ -40,8 +40,12 @@ Tüm TODO(mac)'ler `docs/TODO_MAC.md`'de listelenir.
   plane sınıfı (floor/ceiling/seat/wall/window/door → ret, table → kabul) → LiDAR mesh sınıfı (`.meshWithClassification`,
   dokunulan noktanın 5 cm çevresindeki yüzlerin çoğunluğu; floor → ret, table → kabul) → sınıfı belirsiz plane kabul
   (`heightCheckUnclassifiedPlanes` false) → zeminden 0.80–1.00 m yükseklik filtresi (zemin: `.floor` sınıflı en alçak
-  plane, yoksa ≥0.3 m² ve kameranın ≥1.1 m altındaki en alçak plane; zemin bilinmiyorsa kabul). Ret → 2 sn Türkçe
-  ipucu. `.table` plane varsa ilk ipucu "Tezgah bulundu, köşelerine dokun".
+  plane, yoksa ≥0.3 m² ve kameranın ≥1.1 m altındaki en alçak plane). Zemin bilinmiyorsa kamera bandı: nokta
+  kameranın `AppConfig.counterBelowCameraMin..Max` (0,15–0,90 m) altındaysa kabul, değilse ret (QA-1, 2026-12-19).
+  Sonsuz plane'de `.table` da yükseklikten geçer (QA-2). Yüksekliği denetlenemeyen isabet tezgah yüksekliği olarak
+  hatırlanmaz ve "yaklaşık" sayılır. Zemin yoksa yedek: kameranın ≥0,6 m altındaki en alçak plane + 0,90, o da yoksa
+  kamera y − 0,45 (`cameraHeight`, yaklaşık). Ret → 2 sn Türkçe ipucu. `.table` plane varsa ilk ipucu "Tezgah bulundu,
+  köşelerine dokun". Mac'te her `git pull` sonrası `bash tools/update.sh` (xcodegen dahil); teşhis ilk satırı = commit.
 
 ## Akış
 1. Açılış: ARCoachingOverlayView (goal `.horizontalPlane`) + ipucu "Telefonu tezgahın üstünde yavaşça gezdir".
