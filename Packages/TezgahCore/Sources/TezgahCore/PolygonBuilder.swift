@@ -236,9 +236,28 @@ public enum PolygonBuilder {
     public static func validated(_ points: [Point2]) throws -> [Point2] {
         let cleaned = clean(points)
         guard cleaned.count >= 3 else { throw PolygonError.tooFewPoints }
-        guard area(cleaned) >= minimumArea else { throw PolygonError.degenerate }
+        // Crossing lines first (QA-8): a bow-tie's two lobes cancel out in the signed area, so the
+        // area test alone would say "no area" instead of "lines cross". Corners on one line (all fan
+        // triangles empty) stay degenerate: their overlapping edges also count as "crossing".
+        if area(cleaned) < minimumArea {
+            if fanArea(cleaned) >= minimumArea, isSelfIntersecting(cleaned) {
+                throw PolygonError.selfIntersecting
+            }
+            throw PolygonError.degenerate
+        }
         guard !isSelfIntersecting(cleaned) else { throw PolygonError.selfIntersecting }
         return cleaned
+    }
+
+    /// Sum of the unsigned areas of the fan triangles (p0, pi, pi+1): 0 only when all corners lie on
+    /// one line; unlike `area` it does not cancel for self-intersecting outlines.
+    static func fanArea(_ points: [Point2]) -> Double {
+        guard points.count >= 3 else { return 0 }
+        var sum = 0.0
+        for i in 1..<(points.count - 1) {
+            sum += abs(Vec.cross(points[0], points[i], points[i + 1]))
+        }
+        return sum / 2
     }
 
     private static func segmentsIntersect(_ p1: Point2, _ p2: Point2, _ q1: Point2, _ q2: Point2) -> Bool {

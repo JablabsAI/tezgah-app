@@ -49,21 +49,39 @@ public struct SurfaceFilterSettings: Equatable, Sendable {
     /// countertop; without this the countertop itself would be taken for the floor).
     public var floorMinCameraDrop: Float
     /// Also height-check taps on planes ARKit could not classify (`.none(.undetermined/.unknown)`).
-    /// false = such planes are accepted as-is (product decision v2-b).
+    /// false = such planes are accepted as-is (product decision v2-b), except right at the floor (QA-7).
     public var heightCheckUnclassifiedPlanes: Bool
+    /// Floor unknown: a countertop lies this far below the hand-held camera (meters, inclusive).
+    /// Keeps the floor (1.2-1.7 m below) out while the floor plane itself is not known (QA-1).
+    public var counterBelowCameraMin: Float
+    public var counterBelowCameraMax: Float
+    /// Height-check table-classified surfaces too (0.80-1.00 m above a known floor, else the camera band):
+    /// a dining / coffee table extended under the countertop is not the countertop (QA-2).
+    public var heightCheckTables: Bool
 
     public init(
         minHeight: Float,
         maxHeight: Float,
         floorMinArea: Float,
         floorMinCameraDrop: Float,
-        heightCheckUnclassifiedPlanes: Bool
+        heightCheckUnclassifiedPlanes: Bool,
+        counterBelowCameraMin: Float = 0.15,
+        counterBelowCameraMax: Float = 0.90,
+        heightCheckTables: Bool = false
     ) {
         self.minHeight = minHeight
         self.maxHeight = maxHeight
         self.floorMinArea = floorMinArea
         self.floorMinCameraDrop = floorMinCameraDrop
         self.heightCheckUnclassifiedPlanes = heightCheckUnclassifiedPlanes
+        self.counterBelowCameraMin = counterBelowCameraMin
+        self.counterBelowCameraMax = counterBelowCameraMax
+        self.heightCheckTables = heightCheckTables
+    }
+
+    /// Floor unknown: is a point `drop` meters below the camera in the countertop band?
+    public func isInCameraBand(drop: Float) -> Bool {
+        drop >= counterBelowCameraMin - 0.001 && drop <= counterBelowCameraMax + 0.001
     }
 }
 
@@ -73,16 +91,23 @@ public enum SurfaceRejection: Equatable, Sendable {
     case classified(SurfaceClass)
     /// Height above the floor (meters) is outside the countertop range.
     case height(Float)
+    /// Floor unknown: distance below the camera (meters) is outside the countertop band.
+    case cameraDrop(Float)
 }
 
 /// Why a tapped point is accepted.
-public enum SurfaceAcceptance: Equatable, Sendable {
+public enum SurfaceAcceptance: Equatable, Hashable, Sendable {
     /// Plane or LiDAR mesh classified as table.
     case table
     /// Height above a known floor is in the countertop range.
     case heightInRange
-    /// Nothing to check against (unclassified plane, floor not found yet, ...).
+    /// Floor unknown, but the point lies in the countertop band below the camera.
+    case cameraBand
+    /// Nothing to check against (filter off, unclassified plane far from the floor, no camera height).
     case unverified
+
+    /// Something supports "this is the countertop height" (worth remembering, not "yaklaşık" by itself).
+    public var isVerified: Bool { self != .unverified }
 }
 
 public enum SurfaceDecision: Equatable, Sendable {
@@ -102,19 +127,34 @@ public enum SurfaceFilter {
     /// - Otherwise the lowest plane that is not classified as something else, has at least
     ///   `floorMinArea` and lies at least `floorMinCameraDrop` below the camera.
     public static func floorY(planes: [SurfacePlane], cameraY: Float, settings: SurfaceFilterSettings) -> Float? {
+        floorEvidence(planes: planes, cameraY: cameraY, settings: settings).y
+    }
+
+    /// Floor height and why (diagnostics show why the floor is unknown, QA-3).
+    public static func floorEvidence(planes: [SurfacePlane], cameraY: Float, settings: SurfaceFilterSettings) -> FloorEvidence {
         let classifiedFloors = planes.filter { $0.surfaceClass == .floor }
         if let lowest = classifiedFloors.map(\.y).min() {
-            return lowest
+            return .classifiedFloor(y: lowest)
         }
-        return planes
-            .filter { plane in
-                let unclassified = plane.surfaceClass == nil || plane.surfaceClass == .unknown
-                return unclassified
-                    && plane.areaM2 >= settings.floorMinArea
-                    && cameraY - plane.y >= settings.floorMinCameraDrop
-            }
-            .map(\.y)
-            .min()
+        let unclassified = planes.filter { $0.surfaceClass == nil || $0.surfaceClass == .unknown }
+        guard !unclassified.isEmpty else { return .missing(.noCandidates) }
+        let farBelow = unclassified.filter { cameraY - $0.y >= settings.floorMinCameraDrop }
+        guard !farBelow.isEmpty else {
+            let deepest = unclassified.map { cameraY - $0.y }.max() ?? 0
+            return .missing(.notFarBelowCamera(deepestDrop: deepest))
+        }
+        let bigEnough = farBelow.filter { $0.areaM2 >= settings.floorMinArea }
+        guard let lowest = bigEnough.map(\.y).min() else {
+            let biggest = farBelow.map(\.areaM2).max() ?? 0
+            return .missing(.tooSmall(biggestArea: biggest))
+        }
+        return .bigLowPlane(y: lowest)
+    }
+
+    /// Planes that can be the countertop or the floor: at least `minDrop` below the camera and not a
+    /// ceiling. The underside of wall cabinets / the ceiling (above the camera) never count (QA-3).
+    public static func planesBelowCamera(_ planes: [SurfacePlane], cameraY: Float, minDrop: Float) -> [SurfacePlane] {
+        planes.filter { $0.surfaceClass != .ceiling && cameraY - $0.y >= minDrop }
     }
 
     /// True if a point at `pointY` is at countertop height. Unknown floor: no filtering.
@@ -153,32 +193,94 @@ public enum SurfaceFilter {
     ///     anchor (estimated plane) or the device cannot classify planes.
     ///   - meshClass: dominant LiDAR mesh class around the point (nil = no LiDAR / no data).
     ///   - floorY: from `floorY(planes:cameraY:settings:)`.
+    ///   - cameraY: camera height; used while the floor is unknown (countertop band below the camera).
+    ///     nil = no band check (point accepted unverified when nothing else applies).
     public static func decide(
         pointY: Float,
         planeClass: SurfaceClass?,
         meshClass: SurfaceClass?,
         floorY: Float?,
+        cameraY: Float? = nil,
         settings: SurfaceFilterSettings
     ) -> SurfaceDecision {
         // 1. Plane classification is the strongest signal.
-        if let planeClass {
-            if planeClass.isNeverCounter { return .rejected(.classified(planeClass)) }
-            if planeClass == .table { return .accepted(.table) }
+        if let planeClass, planeClass.isNeverCounter {
+            return .rejected(.classified(planeClass))
         }
+        var isTable = planeClass == .table
         // 2. LiDAR mesh classification (noisier): only floor rejects, table accepts.
-        if let meshClass {
+        if !isTable, let meshClass {
             if meshClass == .floor { return .rejected(.classified(.floor)) }
-            if meshClass == .table { return .accepted(.table) }
+            if meshClass == .table { isTable = true }
         }
-        // 3. Plane ARKit could not classify: accepted unless configured otherwise.
-        if planeClass == .unknown, !settings.heightCheckUnclassifiedPlanes {
-            return .accepted(.unverified)
+        if isTable {
+            guard settings.heightCheckTables else { return .accepted(.table) }
+            return heightDecision(pointY: pointY, floorY: floorY, cameraY: cameraY, settings: settings, accepted: .table)
         }
-        // 4. Height above the floor (fallback for estimated planes / devices without classification).
-        guard let floorY else { return .accepted(.unverified) }
-        if isHeightAllowed(pointY: pointY, floorY: floorY, minHeight: settings.minHeight, maxHeight: settings.maxHeight) {
-            return .accepted(.heightInRange)
+        if let floorY {
+            let h = pointY - floorY
+            let allowed = isHeightAllowed(pointY: pointY, floorY: floorY, minHeight: settings.minHeight, maxHeight: settings.maxHeight)
+            // 3. Plane ARKit could not classify: accepted unless configured otherwise, but never right at
+            //    the floor (QA-7: the floor plane itself is often unclassified).
+            if planeClass == .unknown, !settings.heightCheckUnclassifiedPlanes {
+                if allowed { return .accepted(.heightInRange) }
+                if abs(h) < settings.minHeight / 2 { return .rejected(.height(h)) }
+                return .accepted(.unverified)
+            }
+            // 4. Height above the floor (estimated planes / devices without classification).
+            return allowed ? .accepted(.heightInRange) : .rejected(.height(h))
         }
-        return .rejected(.height(pointY - floorY))
+        // 5. Floor unknown: countertop band below the camera (QA-1).
+        return heightDecision(pointY: pointY, floorY: nil, cameraY: cameraY, settings: settings, accepted: .cameraBand)
     }
+
+    /// Height range above a known floor, else the camera band, else accepted unverified.
+    /// `accepted` is returned when the check passes (`.cameraBand` is used for a band pass of a
+    /// non-table point; tables stay `.table`).
+    private static func heightDecision(
+        pointY: Float,
+        floorY: Float?,
+        cameraY: Float?,
+        settings: SurfaceFilterSettings,
+        accepted: SurfaceAcceptance
+    ) -> SurfaceDecision {
+        if let floorY {
+            if isHeightAllowed(pointY: pointY, floorY: floorY, minHeight: settings.minHeight, maxHeight: settings.maxHeight) {
+                return .accepted(accepted == .table ? .table : .heightInRange)
+            }
+            return .rejected(.height(pointY - floorY))
+        }
+        guard let cameraY else {
+            return .accepted(accepted == .table ? .table : .unverified)
+        }
+        let drop = cameraY - pointY
+        return settings.isInCameraBand(drop: drop) ? .accepted(accepted) : .rejected(.cameraDrop(drop))
+    }
+}
+
+/// Where the floor height comes from, or why it is unknown (diagnostics).
+public enum FloorEvidence: Equatable, Sendable {
+    /// Lowest plane ARKit classified as floor.
+    case classifiedFloor(y: Float)
+    /// Lowest big unclassified plane far enough below the camera.
+    case bigLowPlane(y: Float)
+    case missing(FloorMissingReason)
+
+    public var y: Float? {
+        switch self {
+        case .classifiedFloor(let y), .bigLowPlane(let y):
+            return y
+        case .missing:
+            return nil
+        }
+    }
+}
+
+public enum FloorMissingReason: Equatable, Sendable {
+    /// No horizontal plane that could be the floor (none at all, or all classified as something else).
+    case noCandidates
+    /// Planes exist, but the deepest is only this far below the camera (< `floorMinCameraDrop`).
+    case notFarBelowCamera(deepestDrop: Float)
+    /// Far enough below the camera, but the biggest such plane is smaller than `floorMinArea` (m²).
+    case tooSmall(biggestArea: Float)
 }

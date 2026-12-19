@@ -86,16 +86,6 @@ enum SurfaceClassifier {
         }
     }
 
-    /// True if any horizontal plane is classified as table.
-    static func hasTablePlane(in frame: ARFrame) -> Bool {
-        guard ARPlaneAnchor.isClassificationSupported else { return false }
-        return frame.anchors.contains { anchor in
-            guard let plane = anchor as? ARPlaneAnchor, plane.alignment == .horizontal else { return false }
-            if case .table = plane.classification { return true }
-            return false
-        }
-    }
-
     /// LiDAR (`sceneReconstruction = .meshWithClassification`): majority class of the mesh faces whose
     /// centroid lies within `radius` of `world`; nil without classified mesh data or a clear majority.
     /// Brute force over all mesh anchors: runs once per tap (a few ms for a room-sized mesh).

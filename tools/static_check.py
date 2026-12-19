@@ -2,6 +2,7 @@
 
 - every JSON file parses; catalog textures exist; BrandConfig fields present
 - every path in project.yml exists (simple line scan for `path:` / config files)
+- build process: git-commit build phase, Local.xcconfig include / example / ignore, tools/*.sh (LF, bash)
 - Swift: (), [], {} balance outside strings/comments
 - no network APIs in Swift; no brand constants (company name, WhatsApp number, color, price) in code
 - lists every TODO(mac) as file:line
@@ -94,6 +95,31 @@ for p in paths:
     if not os.path.exists(os.path.join(REPO, p)):
         failures.append(f"project.yml path missing: {p}")
 print(f"project.yml paths checked: {len(paths)}")
+
+# --- build process (QA-P1 / QA-P3) ---------------------------------------------
+if "TezgahGitCommit" not in yml or "postBuildScripts:" not in yml:
+    failures.append("project.yml: git commit build phase (TezgahGitCommit) missing")
+with open(os.path.join(REPO, "Config", "Brand.xcconfig"), encoding="utf-8") as f:
+    xcconfig_lines = [ln.strip() for ln in f.read().splitlines() if ln.strip()]
+if not xcconfig_lines or xcconfig_lines[-1] != '#include? "Local.xcconfig"':
+    failures.append('Config/Brand.xcconfig must end with #include? "Local.xcconfig"')
+if not os.path.isfile(os.path.join(REPO, "Config", "Local.xcconfig.example")):
+    failures.append("Config/Local.xcconfig.example missing")
+with open(os.path.join(REPO, ".gitignore"), encoding="utf-8") as f:
+    if "Config/Local.xcconfig" not in f.read().split():
+        failures.append(".gitignore: Config/Local.xcconfig missing")
+for script in ("fetch_models.sh", "update.sh"):
+    path = os.path.join(REPO, "tools", script)
+    if not os.path.isfile(path):
+        failures.append(f"tools/{script} missing")
+        continue
+    with open(path, encoding="utf-8", newline="") as f:
+        text = f.read()
+    if "\r" in text:
+        failures.append(f"CRLF line endings: tools/{script}")
+    if not text.startswith("#!/usr/bin/env bash") or "set -euo pipefail" not in text:
+        failures.append(f"tools/{script}: bash shebang / set -euo pipefail missing")
+print("build process files checked (git commit phase, Local.xcconfig, scripts)")
 
 # --- Swift --------------------------------------------------------------------
 NETWORK = re.compile(r"\b(URLSession|URLRequest|NSURLConnection|dataTask|Network\.framework|NWConnection|WebSocket)\b")

@@ -21,36 +21,52 @@ SwiftUI + ARKit + RealityKit, minimum iOS 17. Ağ çağrısı yok, API anahtarı
 
 ## Mac'te derleme (adım adım)
 
-1. XcodeGen'i kur:
+> **Her `git pull` sonrası `xcodegen` şart.** Xcode projesi (`TezgahAR.xcodeproj`) git'te değildir, `project.yml`'den
+> üretilir. `xcodegen` çalıştırılmazsa yeni eklenen Swift dosyaları derlemeye **girmez** ve telefona eski sürüm kurulur.
+> En kolayı her seferinde tek komut: **`bash tools/update.sh`** (git pull + modeller + xcodegen).
+> Telefondaki sürümü görmek için: üst rozete 2 sn basın (teşhis modu) → ilk satır `sürüm <commit>`;
+> bu, `git rev-parse --short HEAD` ile aynı olmalı (`?` = sürüm yazılamadı, `+` = kaydedilmemiş değişiklikle derlendi).
+
+1. XcodeGen'i kur (bir kez):
    ```sh
    brew install xcodegen
    ```
-2. Proje klasörüne gir, (isteğe bağlı) tek dokunuşla seçim modellerini indir ve Xcode projesini üret:
+2. Takım (Team) ayarı (bir kez): `xcodegen` her çalıştığında Xcode'da seçilen Team silinir; bu yüzden Team ID dosyada durur:
    ```sh
    cd tezgah-ar-ios
-   bash tools/fetch_models.sh   # isteğe bağlı, ~80 MB, bir kez
-   xcodegen
+   cp Config/Local.xcconfig.example Config/Local.xcconfig
    ```
-   `fetch_models.sh` SAM 2.1 Tiny Core ML modellerini (Hugging Face `apple/coreml-sam2.1-tiny`, Apache-2.0)
+   `Config/Local.xcconfig` içinde `DEVELOPMENT_TEAM = XXXXXXXXXX` yerine kendi Team ID'nizi yazın (10 karakter).
+   Team ID nerede: Xcode > Settings > Accounts > Apple ID > takım listesi; ya da developer.apple.com/account >
+   Membership details. Ücretsiz Personal Team için: bir kez Xcode'da Signing & Capabilities'te Team'i seçin, sonra
+   hedefin Build Settings'inde "Development Team" satırındaki kimliği kopyalayın. Dosya git'e girmez.
+3. Kodu güncelle + modelleri indir + projeyi üret (**her güncellemede bu tek komut**):
+   ```sh
+   bash tools/update.sh
+   ```
+   Yaptığı: `git pull --ff-only` → `bash tools/fetch_models.sh` → `xcodegen`.
+   `fetch_models.sh` SAM 2.1 Tiny Core ML modellerini (Hugging Face `apple/coreml-sam2.1-tiny`, Apache-2.0, ~80 MB)
    `Resources/ML/` altına indirir ve doğrular; zaten varsa atlar. Modeller git'e girmez.
-   **Modeller olmadan uygulama çalışır, sadece "Tek dokunuşla seç" butonu gizli olur.** Modelleri sonradan
-   indirirseniz tekrar `xcodegen` çalıştırın.
-   `TezgahAR.xcodeproj` ve `Config/Info.plist` oluşur (ikisi de git'e girmez; `project.yml` değişince tekrar `xcodegen`).
-3. Projeyi aç:
+   **Modeller zorunludur:** indirilmeden proje derlenmez ("Build input file cannot be found: …mlpackage" hatası).
+   İlk klonlamada (henüz pull gerekmiyorsa) aynı komut çalışır; ya da elle `bash tools/fetch_models.sh && xcodegen`.
+   `TezgahAR.xcodeproj` ve `Config/Info.plist` oluşur (ikisi de git'e girmez).
+4. Projeyi aç:
    ```sh
    open TezgahAR.xcodeproj
    ```
-4. Sol listede **TezgahAR** projesi → **TezgahAR** hedefi → **Signing & Capabilities**:
+5. Sol listede **TezgahAR** projesi → **TezgahAR** hedefi → **Signing & Capabilities**:
    - "Automatically manage signing" açık,
-   - **Team**: Apple ID'nizle gelen **Personal Team** (yoksa Xcode > Settings > Accounts'tan Apple ID ekleyin).
+   - **Team**: 2. adımdaki `Local.xcconfig` doluysa otomatik gelir. Değilse Apple ID'nizle gelen **Personal Team**'i
+     seçin (yoksa Xcode > Settings > Accounts'tan Apple ID ekleyin) — ama bir sonraki `xcodegen`'de silinir.
    - Bundle Identifier `com.CHANGEME.tezgahar` ise "başka biri kullanıyor" hatası alabilirsiniz:
      `Config/Brand.xcconfig` içinde `BRAND_BUNDLE_ID`'yi kendinize özgü yapın (ör. `com.adiniz.tezgahar`), sonra `xcodegen`.
-5. iPhone'u kabloyla Mac'e bağlayın, iPhone'da "Bu bilgisayara güven" deyin.
-6. iPhone'da **Geliştirici Modu**'nu açın: Ayarlar > Gizlilik ve Güvenlik > Geliştirici Modu > Aç
+6. iPhone'u kabloyla Mac'e bağlayın, iPhone'da "Bu bilgisayara güven" deyin.
+7. iPhone'da **Geliştirici Modu**'nu açın: Ayarlar > Gizlilik ve Güvenlik > Geliştirici Modu > Aç
    (telefon yeniden başlar; açılışta "Aç"ı onaylayın). Menü görünmüyorsa önce iPhone Xcode'a bir kez bağlanmış olmalı.
-7. Xcode'da üstteki cihaz menüsünden iPhone'unuzu seçin → **Run** (▶︎ / ⌘R).
-8. İlk kurulumda iPhone "güvenilmeyen geliştirici" der: Ayarlar > Genel > VPN ve Aygıt Yönetimi >
+8. Xcode'da üstteki cihaz menüsünden iPhone'unuzu seçin → **Run** (▶︎ / ⌘R).
+9. İlk kurulumda iPhone "güvenilmeyen geliştirici" der: Ayarlar > Genel > VPN ve Aygıt Yönetimi >
    (Apple ID'niz) > **Güven**. Sonra uygulamayı tekrar açın.
+10. Uygulamada üst rozete 2 sn basın: teşhis modunun ilk satırındaki `sürüm` değeri son commit ile aynı mı bakın.
 
 Personal Team ile kurulan uygulama 7 gün çalışır; sonra Xcode'dan tekrar Run yeterlidir.
 
@@ -70,6 +86,13 @@ swift test
 Xcode'da: şema **TezgahAR** → hedef olarak bir iOS simülatörü seçin → **Product > Test** (⌘U)
 (`TezgahARCoreTests` hedefi aynı test dosyalarını çalıştırır).
 
+### Cihaz testi videoları
+
+- Videoyu **iOS Denetim Merkezi'ndeki ekran kaydıyla** çekin (Ayarlar > Denetim Merkezi > Ekran Kaydı ekleyin;
+  sağ üstten aşağı çekip ⏺). Uygulamanın kendi "Video" butonu kayıtta tüm kontrolleri ve teşhis yazısını gizler.
+- Çekimden önce teşhis modunu açın (üst rozete 2 sn bas): ilk satır derlenen commit'i, sonra kamera / zemin / tezgah
+  yüksekliklerini ve her dokunuşun hangi adımda kabul ya da reddedildiğini gösterir.
+
 Windows'ta (Mac olmadan) yapılabilen statik kontroller:
 
 ```sh
@@ -81,13 +104,15 @@ python -I tools/static_check.py
 ```
 project.yml                 XcodeGen tanımı (uygulama + test hedefi, Info.plist anahtarları)
 Config/Brand.xcconfig       bundle id, görünen ad, sürüm (firma başına)
+Config/Local.xcconfig       (git'e girmez) Team ID; şablon Config/Local.xcconfig.example
 Packages/TezgahCore/        saf mantık (Swift Package) + XCTest testleri
 TezgahAR/                   uygulama: App/, AR/, Brand/, Catalog/, Capture/, Flow/, Views/, Support/Strings.swift
 Resources/Brand/            BrandConfig.json + logo.png            (klasör referansı → bundle'da "Brand/")
 Resources/Catalog/          catalog.json + Textures/*.jpg          (klasör referansı → bundle'da "Catalog/")
 Resources/Assets.xcassets   AppIcon (tek 1024 px) + AccentColor
 Resources/ML/               SAM 2.1 Tiny .mlpackage'ları (git'e girmez; tools/fetch_models.sh indirir)
-tools/                      demo katalog / yer tutucu görsel üretimi, statik kontrol (Python), model indirme (bash)
+tools/                      update.sh (pull + modeller + xcodegen), fetch_models.sh, demo katalog / yer tutucu
+                            görsel üretimi, statik kontrol (Python)
 docs/                       TODO_MAC.md (Mac'te doğrulanacaklar), IOS_LOG.md (geliştirme günlüğü)
 ```
 
@@ -130,7 +155,10 @@ Kodda firma adı, numara, renk ya da fiyat yoktur; hepsi aşağıdaki dosyalarda
    ```
    - `texture_size_cm`: doku görselinin gerçekte kaç cm'lik alanı gösterdiği (varsayılan 60). Desen çok büyük/küçük
      görünüyorsa bunu değiştirin.
-   - `code`, `material`, `texture_size_cm`, `price_per_m2` isteğe bağlıdır.
+   - `code`, `material`, `texture_size_cm`, `price_per_m2` isteğe bağlıdır. `code` sayı da olabilir (`1234`);
+     `price_per_m2` / `texture_size_cm` tırnaklı sayı da olabilir (`"9100"`).
+   - Hatalı bir ürün (eksik `id`/`brand`/`name`/`texture`, yanlış tip, tekrarlanan `id`, dokusu olmayan) atlanır ve
+     Console'da (kategori "Catalog") yazılır; diğer ürünler görünür. Hiç geçerli ürün yoksa uygulama hata ekranı gösterir.
    - Doku: kare, dikişsiz (tekrarlanabilir) JPEG, en az ~1000 px önerilir; logo/yazı olmamalı.
 4. **`Config/Brand.xcconfig`**: `BRAND_BUNDLE_ID` (firmaya özgü, ör. `com.firma.tezgahar`) ve
    `PRODUCT_DISPLAY_NAME` (ana ekranda görünen ad).
@@ -166,7 +194,9 @@ python -I tools/make_brand_placeholders.py     # logo, AppIcon ve AccentColor ye
 - Occlusion sadece LiDAR'lı cihazlarda: tezgah üstündeki eşyalar taşın önünde görünür (taş yüzeyden ~8 mm yukarıda).
   LiDAR'sız cihazda eşyaların üstüne de taş çizilir; eller/insanlar destekleyen cihazlarda (A12+) yine öndedir.
 - Yüzey filtresi: zemin/koltuk/tavan gibi sınıflanan yüzeylere ya da zeminden 0,80–1,00 m dışındaki yüksekliklere
-  dokununca köşe konmaz, kısa ipucu çıkar (`AppConfig.surfaceFilterEnabled` ile kapatılabilir).
+  dokununca köşe konmaz, kısa ipucu çıkar (`AppConfig.surfaceFilterEnabled` ile kapatılabilir). Zemin henüz
+  görülmediyse köşe yalnızca telefonun 0,15–0,90 m altındaysa kabul edilir (zemine köşe konmasın).
+  Yemek masası/sehpa gibi "masa" sınıflı yüzeyler tezgah yüksekliği sanılmaz.
 - LiDAR'sız cihazlarda ölçüler yaklaşıktır (uygulamada ve WhatsApp mesajında "yaklaşık" yazar);
   kesin ölçü için keşif gerekir.
 - Tezgah yatay ve tek düzlem kabul edilir (ilk köşenin yüksekliği). Eğimli/çok seviyeli yüzeyler desteklenmez.

@@ -42,12 +42,16 @@ final class CounterViewModel: ObservableObject {
     @Published private(set) var measurement: CounterMeasurement?
     @Published private(set) var estimate: PriceEstimate?
     /// Transient message (toast). Shown for `AppConfig.toastDuration` unless set via `showToast(_:seconds:)`.
+    /// Every assignment (also of the same text) restarts the timer via `toastID` (QA-6).
     @Published var toast: String? {
         didSet {
             toastSeconds = pendingToastSeconds ?? AppConfig.toastDuration
             pendingToastSeconds = nil
+            toastID &+= 1
         }
     }
+    /// Bumped on every `toast` assignment; the view restarts the dismiss timer on change.
+    @Published private(set) var toastID = 0
     /// Presented with the share sheet.
     @Published var shareItem: ShareItem?
     @Published private(set) var isBusy = false
@@ -70,9 +74,9 @@ final class CounterViewModel: ObservableObject {
     /// nil when one-tap selection is off or the models are not in the bundle.
     let segmenter: SamSegmenter?
 
-    /// Tapped corners, world space, and where each came from (same order / count).
+    /// Tapped corners, world space, and where each came from / why it was accepted (same order / count).
     private var worldPoints: [SIMD3<Float>] = []
-    private var pointSources: [HitSource] = []
+    private var pointQualities: [HitQuality] = []
     /// "Surface not found" taps in a row (tip after `AppConfig.surfaceTipAfterMisses`).
     private var consecutiveMisses = 0
     /// Since when no countertop surface is known while waiting for the first corner.
@@ -142,7 +146,7 @@ final class CounterViewModel: ObservableObject {
         }
         guard let hit = acceptedHit(at: point) else { return }
         worldPoints.append(hit.position)
-        pointSources.append(hit.source)
+        pointQualities.append(hit.quality)
         pointCount = worldPoints.count
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         redrawMarkers()
@@ -154,6 +158,8 @@ final class CounterViewModel: ObservableObject {
         switch session.resolveTap(at: point) {
         case .accepted(let hit):
             consecutiveMisses = 0
+            // The countertop is found: the "put a book on it" tip is no longer needed (QA-4).
+            showsSurfaceTip = false
             return hit
         case .rejected(let rejection):
             // v2-b: floor / seat / wrong height -> short hint, no corner.
@@ -164,6 +170,7 @@ final class CounterViewModel: ObservableObject {
             return nil
         case .notFound:
             // Only when the whole chain failed (no plane, no estimate, no known height).
+            UINotificationFeedbackGenerator().notificationOccurred(.warning)
             consecutiveMisses += 1
             if consecutiveMisses >= AppConfig.surfaceTipAfterMisses {
                 showsSurfaceTip = true
@@ -182,7 +189,7 @@ final class CounterViewModel: ObservableObject {
         case .drawing:
             guard !worldPoints.isEmpty else { return }
             worldPoints.removeLast()
-            if !pointSources.isEmpty { pointSources.removeLast() }
+            if !pointQualities.isEmpty { pointQualities.removeLast() }
             pointCount = worldPoints.count
             redrawMarkers()
         case .placed:
@@ -199,7 +206,7 @@ final class CounterViewModel: ObservableObject {
         session.clearDrawing()
         session.resetCounterHeight()
         worldPoints.removeAll()
-        pointSources.removeAll()
+        pointQualities.removeAll()
         pointCount = 0
         clearPlacement()
         phase = .drawing
@@ -276,7 +283,8 @@ final class CounterViewModel: ObservableObject {
         // Countertop height from the fallback chain (plane / estimate / remembered / assumed height).
         let planeY = hit.position.y
         let tapWorld = hit.position
-        let source = hit.source
+        let quality = hit.quality
+        let source = quality.source
 
         samTask = Task { [weak self] in
             do {
@@ -312,7 +320,7 @@ final class CounterViewModel: ObservableObject {
                 self.session.diagnostics.lastSam = SamDiagnostics.summary(
                     totalMs: totalMs, score: mask.score, outcome: outcome, source: source
                 )
-                await self.presentSam(outcome, overlay: overlay, source: source, generation: generation)
+                await self.presentSam(outcome, overlay: overlay, quality: quality, generation: generation)
             } catch is CancellationError {
                 return
             } catch {
@@ -324,7 +332,7 @@ final class CounterViewModel: ObservableObject {
     }
 
     /// Mask for a moment, then the corners (or the manual hint).
-    private func presentSam(_ outcome: SamOutcome, overlay: UIImage?, source: HitSource, generation: Int) async {
+    private func presentSam(_ outcome: SamOutcome, overlay: UIImage?, quality: HitQuality, generation: Int) async {
         if let overlay {
             samOverlay = overlay
             samState = .showingMask
@@ -337,9 +345,9 @@ final class CounterViewModel: ObservableObject {
             return
         }
         // Corners replace the current outline; Geri al / Sıfırla / Bitti work as for manual corners.
-        // All lie on the tapped countertop height, so they share the tap's source.
+        // All lie on the tapped countertop height, so they share the tap's source / acceptance.
         worldPoints = corners
-        pointSources = Array(repeating: source, count: corners.count)
+        pointQualities = Array(repeating: quality, count: corners.count)
         pointCount = corners.count
         redrawMarkers()
         samTask = nil
@@ -390,7 +398,7 @@ final class CounterViewModel: ObservableObject {
             measurement = CounterMeasurement(polygon: geometry.outline)
             isMeasurementApproximate = CounterHeight.isMeasurementApproximate(
                 hasLiDAR: session.hasLiDAR,
-                sources: pointSources
+                hits: pointQualities
             )
             phase = .placed
             recomputePrice()
@@ -488,11 +496,13 @@ final class CounterViewModel: ObservableObject {
         UINotificationFeedbackGenerator().notificationOccurred(.success)
     }
 
-    /// Clears the current toast after a few seconds (restarted by `.task(id:)` when it changes).
+    /// Clears the current toast after a few seconds (restarted by `.task(id: toastID)` on every
+    /// assignment, so the same text shown again gets its full time, QA-6).
     func dismissToastAfterDelay() async {
-        guard let current = toast else { return }
+        guard toast != nil else { return }
+        let id = toastID
         try? await Task.sleep(for: .seconds(toastSeconds))
-        if !Task.isCancelled, toast == current { toast = nil }
+        if !Task.isCancelled, toastID == id { toast = nil }
     }
 
     // MARK: Edge labels (per frame, throttled)
@@ -509,6 +519,11 @@ final class CounterViewModel: ObservableObject {
     /// Tip when no countertop surface is known `AppConfig.surfaceTipDelay` seconds after coaching,
     /// while waiting for the first corner.
     private func updateSurfaceTip(now: CFTimeInterval) {
+        // Countertop surface known now (plane / remembered height): tip and miss count reset (QA-4).
+        if session.isCounterSurfaceKnown {
+            if showsSurfaceTip { showsSurfaceTip = false }
+            consecutiveMisses = 0
+        }
         let waiting = phase == .drawing && pointCount == 0 && samState == .idle
             && !session.isCoachingActive && !session.isCounterSurfaceKnown
         guard waiting else {

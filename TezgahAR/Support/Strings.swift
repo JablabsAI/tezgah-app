@@ -34,6 +34,11 @@ enum Strings {
             case .height(let meters):
                 return "Bu yüzey zeminden " + TurkishFormat.meters(Double(meters))
                     + " yüksekte, tezgah gibi görünmüyor. Tezgahın üstüne dokun."
+            case .cameraDrop(let meters) where meters > AppConfig.counterBelowCameraMax:
+                // Floor not known yet, but the point is far below the phone: most likely the floor.
+                return wrongSurface(.classified(.floor))
+            case .cameraDrop:
+                return wrongSurface(.classified(.unknown))
             }
         }
     }
@@ -116,6 +121,15 @@ enum Strings {
     /// Hidden diagnostics mode (long press on the top bar). Technical text, read from screen recordings.
     enum Diagnostics {
         static let enabled = "Teşhis modu açık"
+        static let build = "sürüm"
+        static let camera = "kamera"
+        static let belowCamera = "kamera altı"
+        static let abovePlanes = "kamera üstü/tavan yok sayıldı"
+        static let floorClassified = "floor sınıfı"
+        static let floorBigLowPlane = "büyük alçak plane"
+        static let floorNoCandidates = "yok: aday plane yok"
+        static let floorNotFarBelow = "yok: en derin plane"
+        static let floorTooSmall = "yok: alçak plane küçük"
         static let disabled = "Teşhis modu kapalı"
         static let yes = "var"
         static let no = "yok"

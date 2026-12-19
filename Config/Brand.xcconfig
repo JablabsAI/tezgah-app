@@ -13,6 +13,11 @@ INFOPLIST_KEY_CFBundleDisplayName = $(PRODUCT_DISPLAY_NAME)
 MARKETING_VERSION = 1.0.0
 CURRENT_PROJECT_VERSION = 1
 
-// Signing: pick your team in Xcode (Signing & Capabilities); leave empty in the repo.
+// Signing: leave empty in the repo. Put your Team ID into Config/Local.xcconfig (git-ignored; copy
+// Config/Local.xcconfig.example): a Team picked in Xcode is lost on every `xcodegen` run (QA-P3).
 DEVELOPMENT_TEAM =
 CODE_SIGN_STYLE = Automatic
+
+// Machine-local overrides (DEVELOPMENT_TEAM ...). Optional: no error when the file is missing.
+// Must stay the last line so its values win.
+#include? "Local.xcconfig"

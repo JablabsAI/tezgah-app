@@ -1,4 +1,5 @@
 import Foundation
+import os
 import RealityKit
 import UIKit
 import TezgahCore
@@ -22,7 +23,9 @@ final class CatalogStore: ObservableObject {
         self.bundle = bundle
     }
 
-    /// Loads catalog.json; items whose texture file is missing are skipped.
+    /// Loads catalog.json. Broken items (missing field, wrong type, duplicate id) and items whose
+    /// texture file is missing are skipped and logged (Console, category "Catalog"); at least one
+    /// valid item is required (QA-9).
     func load() throws {
         guard let url = bundle.url(
             forResource: AppConfig.catalogName,
@@ -31,18 +34,24 @@ final class CatalogStore: ObservableObject {
         ) else {
             throw LoadError.missingFile
         }
-        let catalog = try Catalog.decode(from: Data(contentsOf: url))
-        let available = catalog.items.filter { item in
+        let report = try Catalog.decodeReport(from: Data(contentsOf: url))
+        for skipped in report.skipped {
+            let id = skipped.id ?? "?"
+            CatalogStore.logger.error("catalog item #\(skipped.index) (\(id, privacy: .public)) skipped: \(skipped.reason, privacy: .public)")
+        }
+        let available = report.catalog.items.filter { item in
             let found = textureURL(for: item) != nil
-            #if DEBUG
-            if !found { print("[Catalog] texture missing for \(item.id): \(item.texture)") }
-            #endif
+            if !found {
+                CatalogStore.logger.error("catalog item \(item.id, privacy: .public) skipped: texture missing \(item.texture, privacy: .public)")
+            }
             return found
         }
         guard !available.isEmpty else { throw LoadError.empty }
         items = available
         thumbnails = makeThumbnails(for: available)
     }
+
+    private static let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "tezgahar", category: "Catalog")
 
     func textureURL(for item: CatalogItem) -> URL? {
         let name = (item.texture as NSString).deletingPathExtension

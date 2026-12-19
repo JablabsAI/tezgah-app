@@ -166,4 +166,124 @@ final class SurfaceFilterTests: XCTestCase {
         XCTAssertFalse(SurfaceClass.unknown.isNeverCounter)
         XCTAssertEqual(SurfaceClass.allCases.filter(\.isNeverCounter).count, 6)
     }
+
+    // MARK: QA-1: floor unknown -> countertop band below the camera
+
+    func testCameraBandWhileFloorUnknown() {
+        // Camera y 0, band 0.15...0.90 m below it (inclusive, 1 mm slack).
+        func decide(_ y: Float, _ c: SurfaceClass? = nil) -> SurfaceDecision {
+            SurfaceFilter.decide(pointY: y, planeClass: c, meshClass: nil, floorY: nil, cameraY: 0, settings: settings)
+        }
+        XCTAssertEqual(decide(-0.5), .accepted(.cameraBand))          // estimated point 0.50 below
+        XCTAssertEqual(decide(-0.5, .unknown), .accepted(.cameraBand)) // unclassified plane
+        XCTAssertEqual(decide(-0.15), .accepted(.cameraBand))         // limits are inclusive
+        XCTAssertEqual(decide(-0.9), .accepted(.cameraBand))
+        guard case .rejected(.cameraDrop(let floorDrop)) = decide(-1.4) else {
+            return XCTFail("the floor 1.4 m below the camera must be rejected")
+        }
+        XCTAssertEqual(floorDrop, 1.4, accuracy: 1e-5)
+        guard case .rejected(.cameraDrop(let nearDrop)) = decide(-0.1, .unknown) else {
+            return XCTFail("a surface 0.1 m below the camera is no countertop")
+        }
+        XCTAssertEqual(nearDrop, 0.1, accuracy: 1e-5)
+        guard case .rejected(.cameraDrop) = decide(-0.95) else {
+            return XCTFail("0.95 m below the camera is outside the band")
+        }
+        // Classes still come first: seat rejected, LiDAR floor rejected, table accepted (plane source).
+        XCTAssertEqual(decide(-0.5, .seat), .rejected(.classified(.seat)))
+        XCTAssertEqual(decide(-1.4, .table), .accepted(.table))
+        XCTAssertEqual(
+            SurfaceFilter.decide(pointY: -0.5, planeClass: nil, meshClass: .floor, floorY: nil, cameraY: 0, settings: settings),
+            .rejected(.classified(.floor))
+        )
+        // Known floor: the band is not used (0.90 m above the floor, 1.4 m below the camera: accepted).
+        XCTAssertEqual(
+            SurfaceFilter.decide(pointY: -0.4, planeClass: nil, meshClass: nil, floorY: -1.3, cameraY: 1.0, settings: settings),
+            .accepted(.heightInRange)
+        )
+        // No camera height: nothing to check (old behavior).
+        XCTAssertEqual(
+            SurfaceFilter.decide(pointY: -1.4, planeClass: nil, meshClass: nil, floorY: nil, settings: settings),
+            .accepted(.unverified)
+        )
+    }
+
+    func testAcceptanceVerification() {
+        XCTAssertTrue(SurfaceAcceptance.table.isVerified)
+        XCTAssertTrue(SurfaceAcceptance.heightInRange.isVerified)
+        XCTAssertTrue(SurfaceAcceptance.cameraBand.isVerified)
+        XCTAssertFalse(SurfaceAcceptance.unverified.isVerified)
+    }
+
+    // MARK: QA-7: unclassified plane right at the floor
+
+    func testUnclassifiedPlaneAtTheFloorIsRejected() {
+        // Floor -1.3. h < minHeight / 2 = 0.40 -> rejected even without the height check.
+        guard case .rejected(.height(let h)) = SurfaceFilter.decide(
+            pointY: -1.28, planeClass: .unknown, meshClass: nil, floorY: -1.3, settings: settings
+        ) else { return XCTFail("unclassified plane 2 cm above the floor must be rejected") }
+        XCTAssertEqual(h, 0.02, accuracy: 1e-5)
+        guard case .rejected(.height) = SurfaceFilter.decide(
+            pointY: -0.95, planeClass: .unknown, meshClass: nil, floorY: -1.3, settings: settings
+        ) else { return XCTFail("0.35 m above the floor must be rejected") }
+        // 0.45 m: not at the floor, not at countertop height -> accepted unverified (v2-b rule).
+        XCTAssertEqual(
+            SurfaceFilter.decide(pointY: -0.85, planeClass: .unknown, meshClass: nil, floorY: -1.3, settings: settings),
+            .accepted(.unverified)
+        )
+        // 0.90 m: verified by the height.
+        XCTAssertEqual(
+            SurfaceFilter.decide(pointY: -0.4, planeClass: .unknown, meshClass: nil, floorY: -1.3, settings: settings),
+            .accepted(.heightInRange)
+        )
+    }
+
+    // MARK: QA-3: floor evidence / planes above the camera
+
+    func testFloorEvidenceExplainsAMissingFloor() {
+        XCTAssertEqual(SurfaceFilter.floorEvidence(planes: [], cameraY: 0, settings: settings), .missing(.noCandidates))
+        XCTAssertEqual(
+            SurfaceFilter.floorEvidence(planes: [plane(-1.5, 2.0, .seat)], cameraY: 0, settings: settings),
+            .missing(.noCandidates)
+        )
+        // Only the countertop, 0.6 m below the camera.
+        XCTAssertEqual(
+            SurfaceFilter.floorEvidence(planes: [plane(-0.6, 1.5), plane(-0.4, 0.5)], cameraY: 0, settings: settings),
+            .missing(.notFarBelowCamera(deepestDrop: 0.6))
+        )
+        // Floor patch far enough below, but small (0.2 m² < 0.3).
+        XCTAssertEqual(
+            SurfaceFilter.floorEvidence(planes: [plane(-1.3, 0.2), plane(-0.5, 1.0)], cameraY: 0, settings: settings),
+            .missing(.tooSmall(biggestArea: 0.2))
+        )
+        XCTAssertEqual(
+            SurfaceFilter.floorEvidence(planes: [plane(-1.2, 3.0), plane(-0.3, 1.2)], cameraY: 0.3, settings: settings),
+            .bigLowPlane(y: -1.2)
+        )
+        XCTAssertEqual(
+            SurfaceFilter.floorEvidence(planes: [plane(-1.3, 0.1, .floor), plane(-1.6, 2.0)], cameraY: 0, settings: settings),
+            .classifiedFloor(y: -1.3)
+        )
+        XCTAssertNil(FloorEvidence.missing(.noCandidates).y)
+        XCTAssertEqual(FloorEvidence.bigLowPlane(y: -1.2).y, -1.2)
+    }
+
+    func testPlanesAboveTheCameraAreIgnored() {
+        // Camera y 0: wall cabinet underside 5 cm below / 0.3 above, ceiling-classified plane, countertop.
+        let planes = [plane(-0.05, 0.4), plane(0.3, 0.6), plane(-1.3, 1.0, .ceiling), plane(-0.1, 0.2), plane(-0.5, 1.0, .table)]
+        let below = SurfaceFilter.planesBelowCamera(planes, cameraY: 0, minDrop: 0.1)
+        XCTAssertEqual(below, [plane(-0.1, 0.2), plane(-0.5, 1.0, .table)])
+        XCTAssertTrue(SurfaceFilter.planesBelowCamera([plane(0.3, 0.6)], cameraY: 0, minDrop: 0.1).isEmpty)
+    }
+
+    func testCameraBandLimits() {
+        XCTAssertEqual(settings.counterBelowCameraMin, 0.15)
+        XCTAssertEqual(settings.counterBelowCameraMax, 0.90)
+        XCTAssertFalse(settings.heightCheckTables)
+        XCTAssertTrue(settings.isInCameraBand(drop: 0.15))
+        XCTAssertTrue(settings.isInCameraBand(drop: 0.9))
+        XCTAssertFalse(settings.isInCameraBand(drop: 0.14))
+        XCTAssertFalse(settings.isInCameraBand(drop: 0.92))
+        XCTAssertFalse(settings.isInCameraBand(drop: -0.2))
+    }
 }

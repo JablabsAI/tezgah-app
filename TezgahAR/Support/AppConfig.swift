@@ -42,8 +42,16 @@ enum AppConfig {
     static let floorMinArea: Float = 0.3
     /// ... and at least this far below the camera (m).
     static let floorMinCameraDrop: Float = 1.1
-    /// Height-check planes ARKit could not classify too (false: they are accepted).
+    /// Height-check planes ARKit could not classify too (false: they are accepted, except right at the floor).
     static let heightCheckUnclassifiedPlanes = false
+    /// Floor not known yet: a countertop lies this far below the hand-held phone (m). Outside the band a
+    /// point is rejected (the floor is 1.2-1.7 m below), so a corner never lands on the floor (QA-1).
+    // TODO(mac): white countertop, device without LiDAR, floor not in view: diagnostics "kamera y" and the
+    // tap line ("kamera altı=") show the real drop to the countertop; widen 0.15 / 0.90 if real taps are rejected.
+    static let counterBelowCameraMin: Float = 0.15
+    static let counterBelowCameraMax: Float = 0.90
+    /// Planes less than this far below the camera (wall cabinet undersides, ceiling) are ignored (m, QA-3).
+    static let planeMinBelowCamera: Float = 0.10
     /// LiDAR mesh faces within this radius (m) of the tap vote on its class ...
     static let meshClassRadius: Float = 0.05
     /// ... and the winning class needs this share of the votes.
@@ -58,6 +66,11 @@ enum AppConfig {
     // TODO(mac): white countertop on a device without LiDAR: taps give corners (diagnostics: source
     // infinitePlane / rememberedHeight / assumedHeight) that sit on the countertop edge; tune 0.90 / 4 m.
     static let assumedCounterHeight: Float = 0.90
+    /// Floor unknown: the lowest plane at least this far below the camera may be the floor (any size)
+    /// for the "floor + assumedCounterHeight" fallback (m, QA-3).
+    static let floorCandidateMinDrop: Float = 0.6
+    /// Floor unknown and no floor candidate: countertop assumed this far below the camera (m, QA-3).
+    static let assumedCameraAboveCounter: Float = 0.45
     /// Infinite-plane / height-fallback points farther than this from the camera are dropped (m):
     /// rays near the horizon fly away.
     static let fallbackMaxDistance: Float = 4.0
@@ -82,7 +95,9 @@ enum AppConfig {
             maxHeight: counterMaxHeight,
             floorMinArea: floorMinArea,
             floorMinCameraDrop: floorMinCameraDrop,
-            heightCheckUnclassifiedPlanes: heightCheckUnclassifiedPlanes
+            heightCheckUnclassifiedPlanes: heightCheckUnclassifiedPlanes,
+            counterBelowCameraMin: counterBelowCameraMin,
+            counterBelowCameraMax: counterBelowCameraMax
         )
     }
 

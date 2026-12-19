@@ -41,7 +41,10 @@ targets:
         type: folder
         buildPhase: resources
       # v3 one-tap selection: SAM 2.1 Tiny Core ML packages, downloaded by tools/fetch_models.sh (git-ignored).
-      # optional: xcodegen does not fail when they are missing; the app then hides the one-tap button.
+      # REQUIRED for building (QA-P2): `optional: true` only keeps xcodegen from failing; Xcode still lists
+      # the files and the build stops with "Build input file cannot be found: ...mlpackage" when they are
+      # missing. Run tools/update.sh (or tools/fetch_models.sh) before xcodegen. The app itself copes with
+      # models that fail to load (the one-tap button is hidden).
       # They must be in "Compile Sources" (Xcode compiles .mlpackage -> .mlmodelc in the bundle);
       # copied as plain resources they would NOT be compiled and the app would not find them.
       # The code does not use Xcode's generated model classes (MLModel(contentsOf:) + feature names).
@@ -63,6 +66,36 @@ targets:
     dependencies:
       - package: TezgahCore
         product: TezgahCore
+    # QA-P1: the git commit of this build -> built Info.plist key TezgahGitCommit (first line of the
+    # diagnostics overlay, readable in device-test videos). Runs after all other phases on the
+    # processed Info.plist (declared as input so it runs after "Process Info.plist"; code signing comes
+    # after the build phases). Never fails the build: "?" when git is missing / not a repo.
+    # A trailing "+" = built with uncommitted changes.
+    # TODO(mac): after a build, Products > TezgahAR.app > Show Package Contents > Info.plist has
+    # TezgahGitCommit = `git rev-parse --short HEAD`; the build log shows "TezgahGitCommit = ...". If the
+    # phase runs before Info.plist processing (value stays "?"), keep the input file and check
+    # "Based on dependency analysis" is off; if Xcode reports a cycle, remove the inputFiles entry.
+    postBuildScripts:
+      - name: "Git commit -> Info.plist"
+        basedOnDependencyAnalysis: false
+        inputFiles:
+          - $(TARGET_BUILD_DIR)/$(INFOPLIST_PATH)
+        script: |
+          PLIST="${TARGET_BUILD_DIR}/${INFOPLIST_PATH}"
+          COMMIT="$(git -C "${SRCROOT}" rev-parse --short HEAD 2>/dev/null || true)"
+          [ -n "${COMMIT}" ] || COMMIT="?"
+          if [ "${COMMIT}" != "?" ] && [ -n "$(git -C "${SRCROOT}" status --porcelain --untracked-files=no 2>/dev/null || true)" ]; then
+            COMMIT="${COMMIT}+"
+          fi
+          if [ -f "${PLIST}" ]; then
+            /usr/libexec/PlistBuddy -c "Set :TezgahGitCommit ${COMMIT}" "${PLIST}" 2>/dev/null \
+              || /usr/libexec/PlistBuddy -c "Add :TezgahGitCommit string ${COMMIT}" "${PLIST}" 2>/dev/null \
+              || echo "warning: TezgahGitCommit not written to ${PLIST}"
+            echo "TezgahGitCommit = ${COMMIT}"
+          else
+            echo "warning: Info.plist not found at ${PLIST}; TezgahGitCommit not written"
+          fi
+          exit 0
     # TODO(mac): check the generated Config/Info.plist has the camera / photo texts and
     # UILaunchScreen (full-screen app, no letterbox).
     info:
@@ -81,6 +114,8 @@ targets:
           - UIInterfaceOrientationPortrait
         NSCameraUsageDescription: "Tezgahını görebilmek ve seçtiğin taşı üzerine yerleştirmek için kamera kullanılır."
         NSPhotoLibraryAddUsageDescription: "Çektiğin fotoğraf ve videoları Fotoğraflar'a kaydetmek için izin gerekir."
+        # Overwritten in the built app by the "Git commit -> Info.plist" phase (QA-P1); "?" = unknown build.
+        TezgahGitCommit: "?"
         # No NSMicrophoneUsageDescription (recording has the microphone off).
         # No UIRequiredDeviceCapabilities "arkit": unsupported devices get a Turkish message instead.
     settings:
@@ -93,6 +128,8 @@ targets:
         GENERATE_INFOPLIST_FILE: NO
         ENABLE_PREVIEWS: YES
         CODE_SIGN_STYLE: Automatic
+        # The git-commit phase reads .git and writes the built Info.plist (not possible in the script sandbox).
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
 
   # Core logic tests inside Xcode (iOS simulator, no host app). Same files as `swift test`.
   TezgahARCoreTests:

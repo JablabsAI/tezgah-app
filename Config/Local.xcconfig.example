@@ -1,0 +1,7 @@
+// Copy to Config/Local.xcconfig (git-ignored) and enter your Apple Team ID:
+//   cp Config/Local.xcconfig.example Config/Local.xcconfig
+// Team ID (10 characters): Xcode > Settings > Accounts > your Apple ID > team list, or
+// https://developer.apple.com/account > Membership details. Personal Team works too: select it once in
+// Signing & Capabilities, then read DEVELOPMENT_TEAM from the target's Build Settings (search "team").
+// Included at the end of Config/Brand.xcconfig, so it survives every `xcodegen` run.
+DEVELOPMENT_TEAM = XXXXXXXXXX

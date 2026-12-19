@@ -1,18 +1,24 @@
 #!/usr/bin/env bash
 # Downloads SAM 2.1 Tiny (Apple Core ML conversion, Hugging Face "apple/coreml-sam2.1-tiny", Apache-2.0)
-# into Resources/ML/ for the one-tap countertop selection (v3). Run on the Mac, then `xcodegen`.
+# into Resources/ML/ for the one-tap countertop selection (v3). Run on the Mac, then `xcodegen`
+# (tools/update.sh does both).
 #
 #   bash tools/fetch_models.sh
 #
 # ~80 MB. Packages that are already present and verified are skipped. Each model.mlmodel is checked
-# against the sha256 below (values from docs/SAM_SPEC.md). Without the models the app still works;
-# only the "Tek dokunuşla seç" button is hidden.
+# against the sha256 below (values from docs/SAM_SPEC.md); weight.bin too once its sha256 is pinned
+# (until then only a warning with the computed value).
+# REQUIRED: the Xcode project does not build without these files ("Build input file cannot be found").
 # Needs only bash (macOS 3.2 is fine), curl and shasum / sha256sum.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DEST="$ROOT/Resources/ML"
-BASE_URL="https://huggingface.co/apple/coreml-sam2.1-tiny/resolve/main"
+# Hugging Face revision (QA-P4). Pin it to a commit sha so the files can never change under us:
+#   curl -s https://huggingface.co/api/models/apple/coreml-sam2.1-tiny | python3 -c 'import json,sys; print(json.load(sys.stdin)["sha"])'
+# TODO(mac): replace "main" with that sha (40 hex chars) after checking the model.mlmodel hashes still match.
+REVISION="${SAM_REVISION:-main}"
+BASE_URL="https://huggingface.co/apple/coreml-sam2.1-tiny/resolve/$REVISION"
 
 PACKAGES="SAM2_1TinyImageEncoderFLOAT16 SAM2_1TinyPromptEncoderFLOAT16 SAM2_1TinyMaskDecoderFLOAT16"
 FILES="Manifest.json Data/com.apple.CoreML/model.mlmodel Data/com.apple.CoreML/weights/weight.bin"
@@ -27,6 +33,18 @@ expected_sha() {
   esac
 }
 
+# sha256 of weights/weight.bin per package; empty = not pinned yet (only a warning, QA-P4).
+# TODO(mac): after the first successful download, paste the printed values here.
+expected_weight_sha() {
+  case "$1" in
+    SAM2_1TinyImageEncoderFLOAT16) echo "" ;;
+    SAM2_1TinyPromptEncoderFLOAT16) echo "" ;;
+    SAM2_1TinyMaskDecoderFLOAT16) echo "" ;;
+    *) echo "unknown package: $1" >&2; exit 1 ;;
+  esac
+}
+WEIGHT_FILE="Data/com.apple.CoreML/weights/weight.bin"
+
 sha256_of() {
   if command -v shasum >/dev/null 2>&1; then
     shasum -a 256 "$1" | awk '{print $1}'
@@ -38,13 +56,26 @@ sha256_of() {
   fi
 }
 
-# Package complete (all files, non-empty) and its model.mlmodel matches the expected hash.
+# weight.bin matches its pinned hash; without a pinned hash: warn (prints the value to pin) and pass.
+weight_ok() {
+  local dir="$1" pkg="$2" expected actual
+  expected="$(expected_weight_sha "$pkg")"
+  actual="$(sha256_of "$dir/$WEIGHT_FILE")"
+  if [ -z "$expected" ]; then
+    echo "warning: no pinned sha256 for $pkg weight.bin (computed: $actual) - pin it in tools/fetch_models.sh" >&2
+    return 0
+  fi
+  [ "$actual" = "$expected" ]
+}
+
+# Package complete (all files, non-empty) and its model.mlmodel (+ pinned weight.bin) match the expected hashes.
 is_complete() {
   local dir="$1" pkg="$2" f
   for f in $FILES; do
     [ -s "$dir/$f" ] || return 1
   done
-  [ "$(sha256_of "$dir/$SPEC_FILE")" = "$(expected_sha "$pkg")" ]
+  [ "$(sha256_of "$dir/$SPEC_FILE")" = "$(expected_sha "$pkg")" ] || return 1
+  weight_ok "$dir" "$pkg"
 }
 
 command -v curl >/dev/null 2>&1 || { echo "curl not found" >&2; exit 1; }
@@ -73,6 +104,11 @@ for pkg in $PACKAGES; do
     rm -rf "$tmp"
     exit 1
   fi
+  if ! weight_ok "$tmp" "$pkg"; then
+    echo "sha256 mismatch for $pkg ($WEIGHT_FILE): got $(sha256_of "$tmp/$WEIGHT_FILE"), expected $(expected_weight_sha "$pkg")" >&2
+    rm -rf "$tmp"
+    exit 1
+  fi
 
   rm -rf "$target"
   mv "$tmp" "$target"
@@ -80,4 +116,4 @@ for pkg in $PACKAGES; do
 done
 
 echo
-echo "SAM models ready in Resources/ML. Next: xcodegen (then build in Xcode)."
+echo "SAM models ready in Resources/ML (revision $REVISION). Next: xcodegen (then build in Xcode)."

@@ -112,3 +112,30 @@
 - **Risk:** LiDAR'sız cihazda zemin de görülmemişse (hiç plane yok) zincir yine boş kalır → ipucu (kitap/havlu). Zemin
   plane'i tezgahın altına doğru genişlemişse tezgaha dokunuş "zemin" diye reddedilebilir (teşhis satırında `plane: red
   class=floor`) → `observedRejectionStopsChain = false`. Varsayılan 0,90 m yanlışsa köşeler biraz kayar (yaklaşık etiketi var).
+
+## 2026-12-19 — QA düzeltme turu (docs/QA_REPORT.md; ios-ajani, Windows; derlenmedi)
+
+- **QA-1/2/3 (yanlış yükseklik / bulunamadı):** TezgahCore `SurfaceFilter`: zemin bilinmezken kamera-göreli tezgah bandı
+  (kameranın 0,15–0,90 m altı; dışı `.rejected(.cameraDrop)`, içi `.accepted(.cameraBand)`), `heightCheckTables`
+  (sonsuz plane'de `.table` da yükseklik/bant kontrollü), QA-7 (sınıfsız plane zemine < 0,40 m → ret), `floorEvidence`
+  (zemin neden yok), `planesBelowCamera` (kamera üstü + tavan yok sayılır). `CounterHeight`: `HitQuality` (`.unverified`
+  hatırlanmaz + "yaklaşık"), `planeCandidateY` aralık/bant içi (masa öncelikli), `floorCandidateY` + `HitSource.cameraHeight`
+  yedekleri, `reportsRejection` (QA-5). Uygulama: `SurfaceContext` (plane'ler, zemin, kamera y tek yerde), teşhis ilk satırı
+  `sürüm <commit>`, zemin nedeni, plane'lerin kamera altı mesafesi; tap satırında kamera y + zemin.
+- **QA-4/6/8/9:** ipucu sıfırlama, "bulunamadı" titreşimi + `toastID`; papyon → "Çizgiler kesişiyor" (`fanArea`);
+  katalog kayıplı + esnek tipler (`Catalog.decodeReport`, Logger "Catalog").
+- **QA-P1..P4, QA-10:** `project.yml` post-build "Git commit -> Info.plist" (`TezgahGitCommit`, asla kırmaz),
+  `ENABLE_USER_SCRIPT_SANDBOXING: NO`; `tools/update.sh` (pull + modeller + xcodegen) README ana yolu; modeller zorunlu;
+  `Config/Local.xcconfig` (`#include?`, örnek dosya, gitignore); fetch_models revizyon + weight.bin sha256 (boşsa uyarı);
+  README cihaz testi videoları (Denetim Merkezi kaydı).
+- **Testler:** +19 yeni / 4 güncellenen XCTest (toplam ~96) (CounterHeight +9, SurfaceFilter +6, PolygonBuilder +1, ModelDecoding +3;
+  `testInfinitePlaneIsHeightChecked`, `testCatalogItemMissingTexture…`, `testApproximateSources`, `testRejectionFinality` güncellendi). Beklenen
+  değerler elle + float32 Python aynasıyla doğrulandı (ör. kamera 0, zemin parçası −1,4 → köşe y −0,5, ışın (0,−0,5,−1) → z −1,0;
+  eski zincir z −2,8 = 7,84x alan).
+- **Kontrol:** `python -I tools/static_check.py` geçti (yeni: derleme süreci dosyaları); `bash -n` iki script; TODO_MAC.md ↔
+  kod/yml/sh TODO(mac) birebir; değişen Swift dosyaları derleyici gözüyle okundu.
+- **TODO(mac): 33** (27 Swift + 4 project.yml + 2 fetch_models.sh; +4 yeni: git commit fazı, kamera bandı ayarı, HF revizyonu,
+  weight.bin sha). CLAUDE.md'deki yüzey filtresi paragrafı bu turla eskidi (ana oturum güncelleyebilir).
+- **Risk:** bant 0,15–0,90 m uzun boylu kullanıcıda (telefon tezgahın >0,90 m üstünde) gerçek tezgahı reddedebilir
+  (teşhis `kamera altı=`), zemin görülmeden yemek masası (≈0,70 m altta) bant içinde kalır; post-build fazının Info.plist'ten
+  sonra çalışması Mac'te doğrulanmalı (yoksa `sürüm ?`, derleme yine geçer).

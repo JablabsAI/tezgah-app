@@ -90,11 +90,66 @@ final class ModelDecodingTests: XCTestCase {
         XCTAssertEqual(odd.textureSizeCm, 60, "non-positive size falls back to 60 cm")
     }
 
-    func testCatalogItemMissingTextureThrows() {
+    func testCatalogItemMissingTextureIsSkipped() throws {
+        // QA-9: a broken item no longer throws for the whole catalog; it is skipped and reported.
         let json = """
         {"items": [{"id": "a", "brand": "B", "name": "N"}]}
         """
-        XCTAssertThrowsError(try Catalog.decode(from: data(json)))
+        XCTAssertEqual(try Catalog.decode(from: data(json)).items, [])
+        let report = try Catalog.decodeReport(from: data(json))
+        XCTAssertEqual(report.skipped, [SkippedCatalogItem(index: 0, id: "a", reason: "missing texture")])
+    }
+
+    func testCatalogLenientValueTypes() throws {
+        let json = """
+        {"items": [
+          {"id": "a", "brand": "B", "name": "N", "code": 1234, "texture": "a.jpg",
+           "price_per_m2": "9100", "texture_size_cm": "80"},
+          {"id": "b", "brand": "B", "name": "N", "code": null, "texture": "b.jpg",
+           "price_per_m2": " 9100,5 ", "texture_size_cm": null},
+          {"id": "c", "brand": "B", "name": "N", "code": "C-1", "texture": "c.jpg", "price_per_m2": ""}
+        ]}
+        """
+        let items = try Catalog.decode(from: data(json)).items
+        XCTAssertEqual(items.count, 3)
+        XCTAssertEqual(items[0].code, "1234")
+        XCTAssertEqual(items[0].pricePerM2, 9100)
+        XCTAssertEqual(items[0].textureSizeCm, 80)
+        XCTAssertNil(items[1].code)
+        XCTAssertEqual(items[1].pricePerM2 ?? 0, 9100.5, accuracy: 1e-9)
+        XCTAssertEqual(items[1].textureSizeCm, 60)
+        XCTAssertEqual(items[2].code, "C-1")
+        XCTAssertNil(items[2].pricePerM2, "empty price = brand default")
+    }
+
+    func testCatalogSkipsBrokenItemsAndKeepsTheRest() throws {
+        let json = """
+        {"items": [
+          {"id": "a", "brand": "B", "name": "N", "texture": "a.jpg"},
+          {"id": "b", "brand": "B", "texture": "b.jpg"},
+          {"id": "c", "brand": "B", "name": "N", "texture": "c.jpg", "price_per_m2": {"value": 1}},
+          {"id": "a", "brand": "B2", "name": "N2", "texture": "a2.jpg"},
+          "oops",
+          {"id": "d", "brand": "B", "name": "N", "texture": "d.jpg", "price_per_m2": "abc"},
+          {"id": "e", "brand": "B", "name": "N", "texture": "e.jpg", "price_per_m2": 7000}
+        ]}
+        """
+        let report = try Catalog.decodeReport(from: data(json))
+        XCTAssertEqual(report.catalog.items.map(\.id), ["a", "e"])
+        XCTAssertEqual(report.catalog.items[0].brand, "B", "first of duplicate ids wins")
+        XCTAssertEqual(report.skipped.map(\.index), [1, 2, 3, 4, 5])
+        XCTAssertEqual(report.skipped[0], SkippedCatalogItem(index: 1, id: "b", reason: "missing name"))
+        XCTAssertEqual(report.skipped[1], SkippedCatalogItem(index: 2, id: "c", reason: "invalid price_per_m2"))
+        XCTAssertEqual(report.skipped[2], SkippedCatalogItem(index: 3, id: "a", reason: "duplicate id"))
+        XCTAssertNil(report.skipped[3].id)
+        XCTAssertEqual(report.skipped[4], SkippedCatalogItem(index: 5, id: "d", reason: "invalid price_per_m2"))
+    }
+
+    func testCatalogRootMustBeValid() {
+        XCTAssertThrowsError(try Catalog.decode(from: data("[]")))
+        XCTAssertThrowsError(try Catalog.decode(from: data("{\"products\": []}")))
+        XCTAssertThrowsError(try Catalog.decode(from: data("{\"items\": 5}")))
+        XCTAssertEqual(try Catalog.decode(from: data("{\"items\": []}")).items, [])
     }
 
     func testCatalogItemRoundTrip() throws {

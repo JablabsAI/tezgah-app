@@ -112,7 +112,7 @@ struct ARScreen: View {
         .padding(.horizontal, 12)
         .padding(.bottom, 8)
         .animation(.easeInOut(duration: 0.2), value: viewModel.samState)
-        .task(id: viewModel.toast) {
+        .task(id: viewModel.toastID) {
             await viewModel.dismissToastAfterDelay()
         }
     }

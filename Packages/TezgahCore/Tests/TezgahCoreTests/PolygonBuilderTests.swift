@@ -127,6 +127,20 @@ final class PolygonBuilderTests: XCTestCase {
         XCTAssertFalse(PolygonBuilder.isSelfIntersecting(uShape))
     }
 
+    func testSymmetricBowTieReportsCrossingNotDegenerate() {
+        // QA-8: lobes of (0,0)-(1,1)-(1,0)-(0,1) cancel: signed area 0 (shoelace 0 - 1 + 1 + 0 = 0),
+        // but the fan triangles have |−1| / 2 + |1| / 2 = 1 m² and edges (0,0)-(1,1) / (1,0)-(0,1) cross.
+        let bowtie = [Point2(0, 0), Point2(1, 1), Point2(1, 0), Point2(0, 1)]
+        XCTAssertEqual(PolygonBuilder.area(bowtie), 0, accuracy: 1e-9)
+        XCTAssertThrowsError(try PolygonBuilder.validated(bowtie)) { error in
+            XCTAssertEqual(error as? PolygonError, .selfIntersecting)
+        }
+        // Same through the full build used by "Bitti".
+        XCTAssertThrowsError(try PolygonBuilder.buildCounter(points: bowtie, viewer: nil)) { error in
+            XCTAssertEqual(error as? PolygonError, .selfIntersecting)
+        }
+    }
+
     func testTooFewPoints() {
         XCTAssertThrowsError(try PolygonBuilder.validated([Point2(0, 0), Point2(1, 0)])) { error in
             XCTAssertEqual(error as? PolygonError, .tooFewPoints)
